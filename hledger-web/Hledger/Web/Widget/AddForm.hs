@@ -167,12 +167,12 @@ addForm' forRule macct j today mtxn extra = do
       [] -> categoryLabel k
       rest -> T.intercalate " \8250 " rest
     -- The accounts to post to: those with nothing under them, and those
-    -- the books declare or post to themselves. An account that only has
-    -- accounts under it is a group, not a place money sits, and a posting
-    -- to one was a slip (A › checking, for A › checking › chase).
+    -- the books post to themselves. An account that only has accounts
+    -- under it is a group, not a place money sits, declared or not, and a
+    -- posting to one was a slip (A › checking, for A › checking › chase).
     allNames = journalAccountNamesDeclaredOrImplied j
-    declaredOrUsed = journalAccountNamesDeclared j ++ journalAccountNamesUsed j
-    names = [a | a <- allNames, a `elem` declaredOrUsed || not (any ((a <> ":") `T.isPrefixOf`) allNames)]
+    used = journalAccountNamesUsed j
+    names = [a | a <- allNames, a `elem` used || not (any ((a <> ":") `T.isPrefixOf`) allNames)]
     -- A category's accounts are those under it; one with none is itself
     -- the account. One with both, posted to itself and with subcategories
     -- (reimbursements, and reimbursements › insurance), lists itself first.

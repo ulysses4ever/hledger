@@ -549,7 +549,9 @@ hledgerWebTest = do
   -- and reimbursements › insurance.
   sj <- fmap (either error' id) . runExceptT . journalFinalise biopts "sub.journal" "" =<<
           readJournal'' (T.pack $ unlines  -- PARTIAL: readJournal'' should not fail
-            ["2025-01-05 refund"
+            ["account assets:bank"
+            ,"account assets:bank:checking"
+            ,"2025-01-05 refund"
             ,"    assets:bank:checking            5"
             ,"    income:reimbursements"
             ,"2025-01-06 claim"
@@ -562,6 +564,9 @@ hledgerWebTest = do
       statusIs 200
       bodyContains "<option value=\"income:reimbursements\" data-category=\"income:reimbursements\">reimbursements</option>"
       bodyContains "<option value=\"income:reimbursements:insurance\" data-category=\"income:reimbursements\">insurance</option>"
+      -- a group declared but not posted to is not offered, its account is
+      bodyContains "<option value=\"assets:bank:checking\""
+      bodyNotContains "<option value=\"assets:bank\""
 
     yit "drills into it in the reports, the category's own entries leading to them alone" $ do
       request $ do
