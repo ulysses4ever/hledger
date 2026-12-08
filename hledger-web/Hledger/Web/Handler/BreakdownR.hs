@@ -29,7 +29,7 @@ import Hledger
 import Hledger.Utils.I18n (tr, trTimeLocale)
 import Hledger.Web.Import
 import Hledger.Web.WebOptions (WebOpts(..))
-import Hledger.Web.Widget.Common (accountNameAsHtml, accountQuery)
+import Hledger.Web.Widget.Common (accountNameAsHtml, accountOnlyQuery, accountQuery)
 import Hledger.Web.Widget.Period (pagePeriod, periodBand, periodParam)
 
 -- | One part of the breakdown: what it is called, how much, and where it leads.
@@ -94,6 +94,8 @@ getBreakdownR = do
     linkIn p ps = (BreakdownR, ps ++ [("period", periodParam p)] ++ qParams)
     link = linkIn shown
     registerLink a = (RegisterR, [("q", accountQuery a), ("period", periodParam shown)])
+    -- (the entries on an account itself, not those under it)
+    registerOnlyLink a = (RegisterR, [("q", accountOnlyQuery a), ("period", periodParam shown)])
     textLabel t = const (toHtml t)
     oneLine = wbToText . showMixedAmountB oneLineNoCostFmt{displayZeroCommodity = True}
     -- The expense and revenue postings, and the transfers: the entries that
@@ -119,11 +121,16 @@ getBreakdownR = do
     grouped n ps = M.toList $ M.fromListWith (flip (++))
       [ (T.intercalate ":" (take (n + 1) (accountNameComponents (paccount p))), [p]) | p <- ps ]
     -- A group leads deeper while something is posted below its account;
-    -- else to its register for the period.
+    -- else to its register for the period. The entries on the account
+    -- drilled into itself, beside its subcategories (reimbursements, beside
+    -- reimbursements › insurance), lead to its own entries alone.
     groupSlice negated (a, ps) =
       let amt = (if negated then maNegate else id) (total ps)
           deeper = any ((> length (accountNameComponents a)) . length . accountNameComponents . paccount) ps
-          target = if deeper then link ([("kind", kindKey k) | Just k <- [mkind]] ++ [("acct", a)]) else registerLink a
+          target
+            | deeper = link ([("kind", kindKey k) | Just k <- [mkind]] ++ [("acct", a)])
+            | Just a == macct = registerOnlyLink a
+            | otherwise = registerLink a
       in Slice (accountNameAsHtml a) amt (qty amt) target Nothing (Just a)
     under a ps = [p | p <- ps, paccount p == a || (a <> ":") `T.isPrefixOf` paccount p]
     slices0 = case (mkind, macct) of

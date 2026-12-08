@@ -173,10 +173,12 @@ addForm' forRule macct j today mtxn extra = do
     allNames = journalAccountNamesDeclaredOrImplied j
     declaredOrUsed = journalAccountNamesDeclared j ++ journalAccountNamesUsed j
     names = [a | a <- allNames, a `elem` declaredOrUsed || not (any ((a <> ":") `T.isPrefixOf`) allNames)]
-    -- A category's accounts are those under it; one with none is itself the account.
+    -- A category's accounts are those under it; one with none is itself
+    -- the account. One with both, posted to itself and with subcategories
+    -- (reimbursements, and reimbursements › insurance), lists itself first.
     within k = case [(a, withinLabel k a) | a <- names, categoryKey a == k, a /= k, not (isCategoryTop a)] of
       [] -> [(k, categoryLabel k)]
-      subs -> subs
+      subs -> [(k, categoryLabel k) | k `elem` journalAccountNamesUsed j] ++ subs
     categoryKeys = nub $ map categoryKey [a | a <- names, not (isCategoryTop a)]
     -- Each group: its key (the kind of entry it is), its label, its categories.
     categoryGroups :: [(Text, Text, [(Text, Text, [(Text, Text)])])]

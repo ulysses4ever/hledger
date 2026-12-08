@@ -545,6 +545,35 @@ hledgerWebTest = do
             ,"2025-02-05 lunch"
             ,"    expenses:food           10"
             ,"    assets:bank:checking"])
+  -- A category posted to itself and with a subcategory: reimbursements,
+  -- and reimbursements › insurance.
+  sj <- fmap (either error' id) . runExceptT . journalFinalise biopts "sub.journal" "" =<<
+          readJournal'' (T.pack $ unlines  -- PARTIAL: readJournal'' should not fail
+            ["2025-01-05 refund"
+            ,"    assets:bank:checking            5"
+            ,"    income:reimbursements"
+            ,"2025-01-06 claim"
+            ,"    assets:bank:checking            7"
+            ,"    income:reimbursements:insurance"])
+  runTests "hledger-web a category with its own entries and a subcategory" [("allow", "add")] sj $ do
+
+    yit "offers the category itself beside its subcategory in the add form" $ do
+      get JournalR
+      statusIs 200
+      bodyContains "<option value=\"income:reimbursements\" data-category=\"income:reimbursements\">reimbursements</option>"
+      bodyContains "<option value=\"income:reimbursements:insurance\" data-category=\"income:reimbursements\">insurance</option>"
+
+    yit "drills into it in the reports, the category's own entries leading to them alone" $ do
+      request $ do
+        setMethod "GET"
+        setUrl BreakdownR
+        addGetParam "kind" "income"
+        addGetParam "acct" "income:reimbursements"
+        addGetParam "period" "all"
+      statusIs 200
+      bodyContains "register?q=inacctonly%3Aincome%3Areimbursements&amp;period=all"
+      bodyContains "register?q=inacct%3Aincome%3Areimbursements%3Ainsurance&amp;period=all"
+
   runTests "hledger-web balance page" [] bj $ do
 
     -- With two transactions in one year there is nothing to page or to
