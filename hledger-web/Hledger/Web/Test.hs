@@ -1755,6 +1755,16 @@ hledgerWebTest = do
       statusIs 200
       bodyContains "data-current-row=\"\""
 
+    yit "marks a message saying something was done, which the page lets go; not an error" $ do
+      _ <- addTyped "MessageDone" [("assets:bank:checking", "1", ""), ("income:gifts", "1", "")]
+      get JournalR
+      statusIs 200
+      htmlAnyContain "#message.message-done" "Transaction added."
+      -- the mark goes with the message
+      get JournalR
+      statusIs 200
+      htmlCount "#message" 0
+
     yit "offers the books' notes, and each payee's own, to the add form" $ do
       get JournalR
       statusIs 200

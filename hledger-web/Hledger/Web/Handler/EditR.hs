@@ -45,6 +45,7 @@ postEditR f = do
       showForm view enctype
     Right () -> do
       setMessage $ toHtml $ trf trs "Saved journal {file}" [("file", T.pack f)] <> "\n"
+      markMessageDone
       redirect JournalR
   where
     showForm view enctype =

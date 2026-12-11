@@ -147,6 +147,10 @@ instance Yesod App where
     mheading <- cacheGet
     VD{opts, j, qparam, q, qopts, perms, trs} <- getViewData
     msg <- getMessage
+    -- a message saying something was done goes by itself (hledger.js);
+    -- the mark is read with it, and goes with it
+    msgDone <- (== Just "1") <$> lookupSession "msgdone"
+    deleteSession "msgdone"
     -- Unless --lang fixes the language: an explicit ?_LANG= choice is
     -- remembered in a cookie, which Yesod's languages reads on later
     -- requests; only a tag naming an available catalog is accepted. And
@@ -483,6 +487,16 @@ searchQuery = T.unwords . map (quoteIfSpaced . term . T.pack) . words' . T.unpac
     prefixed t = case T.breakOn ":" t of
       (p, rest) -> not (T.null rest) && p `elem` prefixes
     prefixes = ["acct", "amt", "code", "cur", "date", "date2", "depth", "desc", "expr", "find", "inacct", "inacctonly", "note", "payee", "real", "status", "tag", "type", "any", "all"]
+
+-- | A message saying something was done (added, saved, deleted): the
+-- page shows it for a few seconds, then lets it go, as it does not an
+-- error, which stays until the page is left.
+setDoneMessageI :: HMsg -> Handler ()
+setDoneMessageI m = setMessageI m >> markMessageDone
+
+-- | Mark the message set as one saying something was done.
+markMessageDone :: Handler ()
+markMessageDone = setSession "msgdone" "1"
 
 -- | A page's heading, for the header: set by a handler before the layout
 -- (request-scoped, through Yesod's cache); the layout falls back to the

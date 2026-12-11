@@ -117,7 +117,7 @@ postTransactionR i = do
       then do
         when (isNothing sessionToken || token /= sessionToken) $ permissionDenied "CSRF token mismatch"
         write f l1 l2 ""
-        setMessageI (HMsg "Transaction deleted.")
+        setDoneMessageI (HMsg "Transaction deleted.")
         redirect (JournalR, [("q", "date:" <> T.pack (show (tdate t)))])
       else do
         ((res, view), enctype) <- runFormPost $ addForm j today (Just t)
@@ -126,7 +126,7 @@ postTransactionR i = do
             -- what the form does not show stays as it was
             let t'' = txnTieKnot $ transactionCollapseNewlines t'{tcode = tcode t, tcomment = tcomment t, ttags = ttags t, tprecedingcomment = tprecedingcomment t}
             write f l1 l2 (showTransaction t'')
-            setMessageI (HMsg "Transaction saved.")
+            setDoneMessageI (HMsg "Transaction saved.")
             redirect (JournalR, [("q", "date:" <> T.pack (show (tdate t'')))])
           FormMissing -> showPage t current view enctype True
           FormFailure errs -> do

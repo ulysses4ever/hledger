@@ -198,7 +198,7 @@ postRecurringNewR = do
                 [] -> journalFilePath j
           ls <- liftIO $ T.lines <$> T.readFile f
           saveLines trs f (T.unlines (dropWhileEnd T.null ls ++ concat [ "" : T.lines txt | txt <- txts ])) RecurringNewR
-          setMessageI (HMsg "Rule saved.")
+          setDoneMessageI (HMsg "Rule saved.")
           redirect RecurringR
     FormMissing -> rulePage trs Nothing "" view enctype
     FormFailure errs -> do
@@ -229,7 +229,7 @@ postRecurringRuleR i = do
         let rest = dropWhile T.null (drop l2 ls)
             before = (if null rest then dropWhileEnd T.null else id) (take (l1 - 1) ls)
         saveLines trs f (T.unlines (before ++ rest)) (RecurringRuleR i)
-        setMessageI (HMsg "Rule deleted.")
+        setDoneMessageI (HMsg "Rule deleted.")
         redirect RecurringR
       else do
         ((res, view), enctype) <- runFormPost $ recurringForm trs j today (Just pt)
@@ -242,7 +242,7 @@ postRecurringRuleR i = do
               Right txts -> do
                 ls <- liftIO $ T.lines <$> T.readFile f
                 saveLines trs f (T.unlines (take (l1 - 1) ls ++ T.lines (T.intercalate "\n" txts) ++ drop l2 ls)) (RecurringRuleR i)
-                setMessageI (HMsg "Rule saved.")
+                setDoneMessageI (HMsg "Rule saved.")
                 redirect RecurringR
           FormMissing -> rulePage trs (Just (i, pt)) current view enctype
           FormFailure errs -> do

@@ -58,6 +58,7 @@ postUploadR f = do
       showForm view enctype
     Right () -> do
       setMessage $ toHtml $ trf trs "File {file} uploaded successfully" [("file", T.pack f)]
+      markMessageDone
       redirect JournalR
   where
     showForm view enctype =

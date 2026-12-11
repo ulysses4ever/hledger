@@ -152,6 +152,28 @@ test.describe('add form', () => {
     expect(pageErrors).toEqual([]);
   });
 
+  test('"Transaction added" goes by itself after a few seconds; an error stays', async ({ page }) => {
+    await page.goto('/journal');
+    await openAddForm(page);
+    await setPayee(page, 'E2eMessageGoes');
+    await page.locator('#addform .category-select').selectOption('expenses:food');
+    await page.locator('#addform select[name=account]').nth(0).selectOption('expenses:food:dining');
+    await page.locator('#addform input[name=amount]').nth(0).fill('1');
+    await page.locator('#addform select[name=account]').nth(1).selectOption('assets:bank:checking');
+    await page.locator('#addform button[type=submit]').click();
+    const message = page.locator('#message');
+    await expect(message).toContainText('Transaction added.');
+    await expect(message).toBeHidden({ timeout: 8000 });
+    // an error: the add page with what was wrong, which stays
+    await page.goto('/add');
+    await page.locator('#addform input[name=date]').fill('not a date');
+    await page.locator('#addform button[type=submit]').click();
+    await expect(message).toBeVisible();
+    await page.waitForTimeout(5500);
+    await expect(message).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
+
   test('the amount is a calculator: a sum typed in is worked out, its result shown meanwhile', async ({ page }) => {
     await page.goto('/journal');
     await openAddForm(page);

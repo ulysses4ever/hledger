@@ -45,7 +45,7 @@ postAddR = do
       liftIO $ do
         ensureJournalFileExists f
         appendToJournalFileOrStdout f (showTransaction t')
-      setMessageI (HMsg "Transaction added.")
+      setDoneMessageI (HMsg "Transaction added.")
       redirect JournalR
     FormMissing -> showForm view enctype
     FormFailure errs -> do

@@ -1034,6 +1034,22 @@ ul {
     white-space: pre;
     overflow-x: auto;
 }
+/* a message saying something was done fades, then folds away (hledger.js) */
+#message.message-done {
+    overflow: hidden;
+    transition: opacity .4s ease, max-height .3s ease .3s, padding .3s ease .3s,
+                margin .3s ease .3s, border-width .3s ease .3s;
+}
+#message.message-gone {
+    opacity: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    margin-bottom: 0;
+    border-width: 0;
+}
+#message[hidden] {
+    display: none;
+}
 
 #sidebar-menu {
     overflow:hidden;

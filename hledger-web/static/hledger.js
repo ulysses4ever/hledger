@@ -171,6 +171,7 @@ document.addEventListener('DOMContentLoaded', function() {
   entryHoverInit();
   entryRowsInit();
   calcInit();
+  messageInit();
   sidebarDrawerInit();
   entryPageInit();
   sidebarTreeInit();
@@ -850,6 +851,26 @@ function calcInit() {
   }
   // whatever is left as a sum is worked out before the form goes
   form.addEventListener('submit', function() { close(); amounts().forEach(settle); hideInline(); }, true);
+}
+
+// A message saying something was done (the server marks it) fades after
+// a few seconds and folds its room away, so the page does not jump; one
+// saying something went wrong stays. While the pointer is on it, it waits.
+function messageInit() {
+  var m = document.querySelector('#message.message-done');
+  if (!m) { return; }
+  var timer = null;
+  function go() {
+    m.style.maxHeight = m.scrollHeight + 'px';
+    void m.offsetHeight;   // (the height first, so the fold is a transition)
+    m.classList.add('message-gone');
+    m.style.maxHeight = '0px';
+    setTimeout(function() { m.hidden = true; }, 700);
+  }
+  function wait(ms) { clearTimeout(timer); timer = setTimeout(go, ms); }
+  m.addEventListener('mouseenter', function() { clearTimeout(timer); });
+  m.addEventListener('mouseleave', function() { wait(1500); });
+  wait(4000);
 }
 
 // On an entry's page, Edit shows the form in place, without reloading.

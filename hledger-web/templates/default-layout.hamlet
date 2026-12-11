@@ -95,7 +95,8 @@ $if elem ViewPermission perms
     <div #server-stopped .alert.alert-warning role=alert hidden>
       _{HMsg "hledger-web is no longer running. It exits after fifteen minutes with no browser window showing it, or when stopped. To continue, start it again and reload this page."}
   $maybe m <- msg
-    <div #message .alert.alert-info>#{m}
+    $# (one saying something was done goes by itself after a few seconds, hledger.js)
+    <div #message .alert.alert-info :msgDone:.message-done role=status>#{m}
   ^{widget}
 
 $# On a phone, a bar of tabs along the foot of the screen (hledger.css
