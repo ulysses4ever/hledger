@@ -131,6 +131,7 @@ getJournalR = do
         in zip accts (drop 1 (", " <$ accts) ++ [""])
 
   cacheSet (PageHeading title')
+  addLink <- addPageLink
   defaultLayout $ do
     -- TRANSLATORS: the browser tab title of this page.
     setTitleI (HMsg "journal - hledger-web")

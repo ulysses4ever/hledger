@@ -1491,6 +1491,40 @@ hledgerWebTest = do
 
     -- The control for the two tests above: the same request, with a real
     -- token, is accepted. Without this they could pass for the wrong reason.
+    -- After an add, back to the page the form was opened from, with its
+    -- query; to the journal when that is not one of the app's own pages.
+    let addFrom desc back = do
+          get JournalR
+          statusIs 200
+          request $ do
+            postTransaction desc
+            addPostParam "back" back
+            addToken
+          statusIs 303
+          followRedirect
+
+    yit "goes back to the page the add form was opened from, its search and period kept" $ do
+      get (RegisterR, [("q", "inacct:assets:bank:checking"), ("period", "2025-02")])
+      statusIs 200
+      bodyContains "name=\"back\" value=\"/register?q=inacct%3Aassets%3Abank%3Achecking&amp;period=2025-02\""
+      url <- addFrom "BackToRegister" "/register?q=inacct%3Aassets%3Abank%3Achecking&period=2025-02"
+      assertEq "should be back on the register" url
+        (Right "http://127.0.0.1:5000/register?q=inacct%3Aassets%3Abank%3Achecking&period=2025-02")
+      bodyContains "Transaction added"
+
+    yit "links the add page naming the page to come back to" $ do
+      get BalancesheetR
+      statusIs 200
+      bodyContains "/add?back=%2Fbalancesheet\""
+      get (AddR, [("back", "/balancesheet")])
+      statusIs 200
+      bodyContains "name=\"back\" value=\"/balancesheet\""
+
+    yit "goes to the journal, not to another site, for a page that is not the app's" $
+      forM_ ["https://example.com/", "//example.com/journal", "/\\example.com", "/add", "/nosuchpage", ""] $ \back -> do
+        url <- addFrom "BackElsewhere" back
+        assertEq ("for " ++ show back) url (Right "http://127.0.0.1:5000/journal")
+
     yit "adds a transaction when the CSRF token is present" $ do
       get JournalR
       statusIs 200

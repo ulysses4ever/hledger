@@ -152,6 +152,38 @@ test.describe('add form', () => {
     expect(pageErrors).toEqual([]);
   });
 
+  test('adding goes back to the page the form was opened from, through the add page and a mistake too', async ({ page }) => {
+    const fill = async (desc, date) => {
+      await setPayee(page, desc);
+      if (date) await page.locator('#addform input[name=date]').fill(date);
+      await page.locator('#addform .kind-option[data-kind=expenses]').click();
+      await page.locator('#addform .category-select').selectOption('expenses:food');
+      await page.locator('#addform select[name=account]').nth(0).selectOption('expenses:food:dining');
+      await page.locator('#addform input[name=amount]').nth(0).fill('1');
+      await page.locator('#addform select[name=account]').nth(1).selectOption('assets:bank:checking');
+    };
+    // from an account's page in a month, in the dialog
+    await page.goto('/register?q=inacct%3Aassets%3Abank%3Achecking&period=2025-02');
+    await openAddForm(page);
+    await fill('E2eBackRegister');
+    await page.locator('#addform button[type=submit]').click();
+    await expect(page.locator('#message')).toContainText('Transaction added.');
+    await expect(page).toHaveURL(/\/register\?q=inacct%3Aassets%3Abank%3Achecking&period=2025-02$/);
+    // from the Accounts page, which has no dialog: the add page, a mistake
+    // there, and back once it is put right
+    await page.goto('/balancesheet?section=assets');
+    await page.locator('#topbar .topbar-add').click();
+    await expect(page).toHaveURL(/\/add\?back=/);
+    await fill('E2eBackAccounts', 'not a date');
+    await page.locator('#addform button[type=submit]').click();
+    await expect(page.locator('#message')).toBeVisible();
+    await fill('E2eBackAccounts', '2025-02-20');
+    await page.locator('#addform button[type=submit]').click();
+    await expect(page.locator('#message')).toContainText('Transaction added.');
+    await expect(page).toHaveURL(/\/balancesheet\?section=assets$/);
+    expect(pageErrors).toEqual([]);
+  });
+
   test('"Transaction added" goes by itself after a few seconds; an error stays', async ({ page }) => {
     await page.goto('/journal');
     await openAddForm(page);

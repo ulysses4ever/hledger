@@ -57,7 +57,7 @@ test('the + opens the add dialog, or on a page without it the add page', async (
   await expect(page.locator('#addmodal')).toBeHidden();
   await page.goto('/balancesheet');
   await tab(page, 'Add a transaction').click();
-  await expect(page).toHaveURL(/\/add$/);
+  await expect(page).toHaveURL(/\/add(\?|$)/);
   await expect(page.locator('#addform')).toBeVisible();
   await expect(tab(page, 'Add a transaction')).toHaveAttribute('aria-current', 'page');
   expect(errors).toEqual([]);

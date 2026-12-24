@@ -22,7 +22,9 @@ import Control.Applicative ((<|>))
 import Control.Monad (filterM, forM_, join, mfilter, when, unless)
 -- import Control.Monad.Except (runExceptT)  -- now re-exported by Hledger
 import Data.ByteString.Base64 qualified as B64
+import Data.ByteString.Builder (toLazyByteString)
 import Data.ByteString.Char8 qualified as BC
+import Data.ByteString.Lazy qualified as BL
 import Data.Foldable (for_)
 import Data.Map qualified as M
 import Data.Traversable (for)
@@ -33,7 +35,7 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Time.Calendar (Day)
 import Network.HTTP.Conduit (Manager)
-import Network.HTTP.Types (status403)
+import Network.HTTP.Types (decodePath, encodePath, queryTextToQuery, queryToQueryText, status403)
 import Network.Wai (requestHeaders)
 import System.Directory (XdgDirectory (..), createDirectoryIfMissing,
                          doesFileExist, getXdgDirectory)
@@ -144,6 +146,8 @@ instance Yesod App where
 
     master <- getYesod
     here <- fromMaybe RootR <$> getCurrentRoute
+    -- the add page is told which page to come back to
+    addLink <- addPageLink
     mheading <- cacheGet
     VD{opts, j, qparam, q, qopts, perms, trs} <- getViewData
     msg <- getMessage
@@ -487,6 +491,65 @@ searchQuery = T.unwords . map (quoteIfSpaced . term . T.pack) . words' . T.unpac
     prefixed t = case T.breakOn ":" t of
       (p, rest) -> not (T.null rest) && p `elem` prefixes
     prefixes = ["acct", "amt", "code", "cur", "date", "date2", "depth", "desc", "expr", "find", "inacct", "inacctonly", "note", "payee", "real", "status", "tag", "type", "any", "all"]
+
+-- | The page being shown, path and query, for the add form to carry and
+-- 'redirectBack' to return to once an entry is added. On the add page
+-- itself it is the page that one was opened from; empty when there is
+-- none to return to.
+currentPage :: Handler Text
+currentPage = do
+  mroute <- getCurrentRoute
+  case mroute of
+    Just AddR -> backParam
+    Just route | returnable route -> do
+      params <- reqGetParams <$> getRequest
+      let (pieces, _) = renderRoute route
+      pure $ TE.decodeUtf8 $ BL.toStrict $ toLazyByteString $
+        encodePath pieces $ queryTextToQuery [(k, Just v) | (k, v) <- params]
+    _ -> pure ""
+
+-- | The add page's address, naming the page being shown to come back to.
+addPageLink :: Handler (Route App, [(Text, Text)])
+addPageLink = do
+  page <- currentPage
+  pure (AddR, [("back", page) | not (T.null page)])
+
+-- | The page the add form was opened from, as it or the address says.
+backParam :: Handler Text
+backParam = do
+  mpost <- lookupPostParam "back"
+  mget <- lookupGetParam "back"
+  pure $ fromMaybe "" $ mpost <|> mget
+
+-- | Go back to the page the add form was opened from, else to the
+-- journal. The page is read as one of this app's own routes, and rendered
+-- from that, so an address made up to lead to another site cannot.
+redirectBack :: Handler a
+redirectBack = do
+  page <- backParam
+  let (pieces, query) = decodePath $ TE.encodeUtf8 page
+      params = [(k, fromMaybe "" v) | (k, v) <- queryToQueryText query]
+  case parseRoute (pieces, []) of
+    Just route | returnable route -> redirect (route, params)
+    _ -> redirect JournalR
+
+-- | The pages the add form can be opened from, and returned to.
+returnable :: Route App -> Bool
+returnable = \case
+  JournalR -> True
+  RegisterR -> True
+  BalanceR -> True
+  BalancesheetR -> True
+  BalancesheetequityR -> True
+  IncomestatementR -> True
+  CashflowR -> True
+  BreakdownR -> True
+  RecurringR -> True
+  RecurringNewR -> True
+  RecurringRuleR _ -> True
+  TransactionR _ -> True
+  ManageR -> True
+  _ -> False
 
 -- | A message saying something was done (added, saved, deleted): the
 -- page shows it for a few seconds, then lets it go, as it does not an

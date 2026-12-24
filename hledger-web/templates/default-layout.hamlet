@@ -46,7 +46,7 @@
            title=_{HMsg "Show search and general help"}>
           <span .glyphicon .glyphicon-question-sign>
     $if elem AddPermission perms
-      <a .btn .btn-primary .topbar-add href=@{AddR} role="button" :hasModal:data-toggle="modal" :hasModal:data-target="#addmodal" title=_{HMsg "Add a new transaction to the journal"}>
+      <a .btn .btn-primary .topbar-add href=@?{addLink} role="button" :hasModal:data-toggle="modal" :hasModal:data-target="#addmodal" title=_{HMsg "Add a new transaction to the journal"}>
         <span .glyphicon .glyphicon-plus aria-hidden="true">
         <span .topbar-add-label>_{HMsg "Add a transaction"}
 
@@ -116,7 +116,7 @@ $if elem ViewPermission perms
         <path d="M3 10l9-5 9 5M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18">
       <span .tab-label>_{HMsgc "tab bar" "Accounts"}
     $if elem AddPermission perms
-      <a .tab .tab-add href=@{AddR} data-toggle="modal" data-target="#addmodal" :onAdd:aria-current="page"
+      <a .tab .tab-add href=@?{addLink} data-toggle="modal" data-target="#addmodal" :onAdd:aria-current="page"
          title=_{HMsg "Add a transaction"} aria-label=_{HMsg "Add a transaction"}>
         <span .tab-add-button>
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">

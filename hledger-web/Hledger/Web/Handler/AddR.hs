@@ -40,13 +40,14 @@ postAddR = do
       -- a showroom shows the form, and saves nothing
       when (showroom_ opts) $ do
         setMessageI (HMsg "This is a showroom: nothing is saved.")
-        redirect JournalR
+        redirectBack
       let t' = txnTieKnot $ transactionCollapseNewlines t
       liftIO $ do
         ensureJournalFileExists f
         appendToJournalFileOrStdout f (showTransaction t')
       setDoneMessageI (HMsg "Transaction added.")
-      redirect JournalR
+      -- back to the page the form was opened from
+      redirectBack
     FormMissing -> showForm view enctype
     FormFailure errs -> do
       -- Escape each error, then join the lines with <br>. An unbalanced
@@ -56,11 +57,13 @@ postAddR = do
       mapM_ (setMessage . mconcat . intersperse (preEscapedToHtml ("<br>" :: T.Text)) . map toHtml . T.lines) errs
       showForm view enctype
   where
-    showForm view enctype =
+    showForm view enctype = do
+      back <- currentPage
       sendResponse =<< defaultLayout [whamlet|
         <h2>Add transaction
         <div .row.add-page>
           <form#addform.form.col-xs-12.col-sm-11 method=post enctype=#{enctype}>
+            <input type=hidden name=back value=#{back}>
             ^{view}
       |]
 

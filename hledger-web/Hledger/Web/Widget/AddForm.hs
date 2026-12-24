@@ -32,7 +32,7 @@ import Yesod
 
 import Hledger.Utils.I18n (Translations, substitutePlaceholders, tr, trc, trf)
 import Hledger
-import Hledger.Web.App (App, Handler, Widget, HMsg(..), Route(..), requestTranslations)
+import Hledger.Web.App (App, currentPage, Handler, Widget, HMsg(..), Route(..), requestTranslations)
 import Hledger.Web.Settings (widgetFile)
 import Data.Function ((&))
 import Control.Arrow (right)
@@ -63,6 +63,7 @@ transactionCollapseNewlines t = t
 addModal :: Route App -> Journal -> Day -> Maybe AccountName -> Widget
 addModal addR j today macct = do
   (addView, addEnctype) <- handlerToWidget $ generateFormPost (addFormIn macct j today Nothing)
+  back <- handlerToWidget currentPage
   [whamlet|
 <dialog #addmodal aria-labelledby="addLabel">
   <div .modal-header>
@@ -70,6 +71,7 @@ addModal addR j today macct = do
     <h3 .modal-title #addLabel>_{HMsg "Add a transaction"}
   <div .modal-body>
     <form#addform.form action=@{addR} method=POST enctype=#{addEnctype}>
+      <input type=hidden name=back value=#{back}>
       ^{addView}
 |]
 

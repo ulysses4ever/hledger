@@ -6,7 +6,7 @@ $# given with --css can rearrange them with the order property.
 
   <div .journal-actions>
     $if elem AddPermission perms
-      <a #addformlink .btn .btn-default href=@{AddR} role="button"
+      <a #addformlink .btn .btn-default href=@?{addLink} role="button"
          data-toggle="modal" data-target="#addmodal" title=_{HMsg "Add a new transaction to the journal"}>
         <span .glyphicon .glyphicon-plus aria-hidden="true">
         _{HMsg "Add a transaction"}
