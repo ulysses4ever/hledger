@@ -34,6 +34,7 @@ import Hledger.Utils.I18n (Translations, substitutePlaceholders, tr, trc, trf)
 import Hledger
 import Hledger.Web.App (App, currentPage, Handler, Widget, HMsg(..), Route(..), requestTranslations)
 import Hledger.Web.Settings (widgetFile)
+import Hledger.Web.Widget.Common (archivedAccounts)
 import Data.Function ((&))
 import Control.Arrow (right)
 
@@ -174,7 +175,11 @@ addForm' forRule macct j today mtxn extra = do
     -- posting to one was a slip (A › checking, for A › checking › chase).
     allNames = journalAccountNamesDeclaredOrImplied j
     used = journalAccountNamesUsed j
-    names = [a | a <- allNames, a `elem` used || not (any ((a <> ":") `T.isPrefixOf`) allNames)]
+    names = [a | a <- allNames, a `elem` used || not (any ((a <> ":") `T.isPrefixOf`) allNames), a `S.notMember` archived || a `elem` wanted]
+    -- Nor an archived account, except one the entry being edited is on, or
+    -- the one whose page the form is opened from.
+    archived = archivedAccounts j
+    wanted = maybe [] (map paccount . tpostings) mtxn ++ maybe [] pure macct
     -- A category's accounts are those under it; one with none is itself
     -- the account. One with both, posted to itself and with subcategories
     -- (reimbursements, and reimbursements › insurance), lists itself first.

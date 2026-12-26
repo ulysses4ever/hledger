@@ -17,7 +17,7 @@ import Hledger.Utils.I18n (tr, trf)
 import Hledger.Web.Import
 import Hledger.Web.ReportPage
 import Hledger.Web.WebOptions
-import Hledger.Web.Widget.Common (accountNameHtml, accumulationLinks, intervalLinks, removeInacct, reportChoices, reportLinks)
+import Hledger.Web.Widget.Common (archivedAccounts, archivedNote, hiddenArchived, accountNameHtml, accumulationLinks, intervalLinks, removeInacct, reportChoices, reportLinks)
 
 
 -- | The balance or multi-period balance view, with sidebar.
@@ -47,7 +47,19 @@ getBalanceR = do
             ropts = rpRopts{balanceaccum_ = accum}
             rspec = rpRspec{_rsReportOpts = ropts}
             styles = journalCommodityStylesWith HardRounding j
-            mbr = styleAmounts styles $ multiBalanceReport rspec j
+            -- The archived accounts' rows are left out while they are zero,
+            -- unless asked for.
+            showArchived = lookup "archived" params == Just "1"
+            archived = archivedAccounts j
+            isHidden a amts = not showArchived && hiddenArchived archived a amts
+            isHiddenRow r = isHidden (displayFull (prrName r)) (prrTotal r : prrAmounts r)
+            mbrAll = styleAmounts styles $ multiBalanceReport rspec j
+            mbr = mbrAll{prRows = filter (not . isHiddenRow) (prRows mbrAll)}
+            (brItems, brTotal) = balanceReport rspec j
+            br = ([i | i@(a, _, _, amt) <- brItems, not (isHidden a [amt])], brTotal)
+            hiddenCount = case rpInterval of
+              NoInterval -> length brItems - length (fst br)
+              _          -> length (prRows mbrAll) - length (prRows mbr)
             colspans = prDates mbr
             -- What links staying on this page keep: the period as given,
             -- and the mode when it is not the default.
@@ -64,7 +76,7 @@ getBalanceR = do
               NoInterval ->
                 let (h, b, t) =
                       Balance.balanceReportAsSpreadsheetParts oneLineNoCostFmt ropts $
-                        styleAmounts styles $ balanceReport rspec j
+                        styleAmounts styles br
                     -- The plain page has its own name; one narrowed to a
                     -- period, or showing ending balances, says so like the
                     -- multi-period page does.
@@ -83,6 +95,7 @@ getBalanceR = do
           ]
         -- Nothing here names the accounts' top levels, so the names keep them.
         Yesod.toWidget $ reportTable (accountNameHtml False) header [(Nothing, body, [])] totals
+        Yesod.toWidget $ archivedNote trs hiddenCount (BalanceR, params ++ [("archived", "1")])
 
 -- | The heading for a report: --title if one was given, otherwise the
 -- given default.

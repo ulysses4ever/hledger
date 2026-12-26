@@ -579,6 +579,80 @@ hledgerWebTest = do
       bodyContains "register?q=inacctonly%3Aincome%3Areimbursements&amp;period=all"
       bodyContains "register?q=inacct%3Aincome%3Areimbursements%3Ainsurance&amp;period=all"
 
+  -- Archived accounts: old and the cards are at zero, gone is not.
+  rj <- fmap (either error' id) . runExceptT . journalFinalise biopts "archived.journal" "" =<<
+          readJournal'' (T.pack $ unlines  -- PARTIAL: readJournal'' should not fail
+            ["account assets:bank          ; type:A"
+            ,"account assets:bank:old      ; archived:2020-01-01"
+            ,"account assets:bank:gone     ; archived:"
+            ,"account assets:bank:now"
+            ,"account liabilities:cards    ; archived:"
+            ,"2019-01-05 opened"
+            ,"    assets:bank:old             10"
+            ,"    income:salary"
+            ,"2019-02-05 closed"
+            ,"    expenses:fees               10"
+            ,"    assets:bank:old"
+            ,"2019-03-05 left there"
+            ,"    assets:bank:gone             7"
+            ,"    income:salary"
+            ,"2019-04-05 bought"
+            ,"    expenses:food                3"
+            ,"    liabilities:cards:shop"
+            ,"2019-05-05 paid"
+            ,"    liabilities:cards:shop       3"
+            ,"    assets:bank:now"
+            ,"2025-01-05 pay"
+            ,"    assets:bank:now             50"
+            ,"    income:salary"])
+  runTests "hledger-web archived accounts" [("allow", "add")] rj $ do
+
+    yit "leaves them out of the sidebar, except one still holding something, or the one shown" $ do
+      get JournalR
+      statusIs 200
+      bodyContains "data-acct=\"assets:bank:now\""
+      bodyContains "data-acct=\"assets:bank:gone\""
+      bodyNotContains "data-acct=\"assets:bank:old\""
+      -- the group goes with the only account in it
+      bodyNotContains "data-acct=\"liabilities"
+      -- its entries stay
+      bodyContains ">closed<"
+      get (RegisterR, [("q", "inacct:liabilities:cards:shop")])
+      statusIs 200
+      bodyContains "data-acct=\"liabilities:cards:shop\""
+      bodyContains ">bought<"
+
+    yit "leaves them out of the reports, which say how many and show them when asked" $ do
+      get BalancesheetR
+      statusIs 200
+      bodyContains "inacct:assets:bank:now"
+      bodyContains "inacct:assets:bank:gone"
+      bodyNotContains "inacct:assets:bank:old"
+      bodyNotContains "inacct:liabilities:cards:shop"
+      htmlAnyContain ".archived-note" "Archived accounts not shown: 2."
+      get (BalancesheetR, [("archived", "1")])
+      statusIs 200
+      bodyContains "inacct:assets:bank:old"
+      bodyContains "inacct:liabilities:cards:shop"
+      htmlCount ".archived-note" 0
+      -- the balance report, plain and by year; in 2019 old is at zero again
+      forM_ [[], [("period", "yearly")]] $ \params -> do
+        get (BalanceR, params)
+        statusIs 200
+        bodyContains "inacct:assets:bank:now"
+        htmlAnyContain ".archived-note" "Archived accounts not shown"
+
+    yit "leaves them out of the add form's lists, but not on such an account's own page" $ do
+      get JournalR
+      statusIs 200
+      bodyContains "<option value=\"assets:bank:now\""
+      bodyNotContains "<option value=\"assets:bank:old\""
+      bodyNotContains "<option value=\"assets:bank:gone\""
+      bodyNotContains "<option value=\"liabilities:cards:shop\""
+      get (RegisterR, [("q", "inacct:assets:bank:gone")])
+      statusIs 200
+      bodyContains "<option value=\"assets:bank:gone\" selected>"
+
   runTests "hledger-web balance page" [] bj $ do
 
     -- With two transactions in one year there is nothing to page or to
@@ -1519,6 +1593,17 @@ hledgerWebTest = do
       get (AddR, [("back", "/balancesheet")])
       statusIs 200
       bodyContains "name=\"back\" value=\"/balancesheet\""
+
+    yit "still offers an archived account when editing an entry that is on it" $ do
+      liftIO $ TIO.appendFile jfile "\naccount assets:closed   ; archived:\n\n2019-01-01 OnArchived\n    assets:closed    1\n    income:gifts    -1\n"
+      get JournalR
+      statusIs 200
+      bodyNotContains "<option value=\"assets:closed\""
+      n <- fromIntegral . length . filter (T.isPrefixOf "20") . T.lines <$> liftIO (TIO.readFile jfile)
+      get (TransactionR n)
+      statusIs 200
+      bodyContains "value=\"OnArchived\""
+      bodyContains "<option value=\"assets:closed\""
 
     yit "goes to the journal, not to another site, for a page that is not the app's" $
       forM_ ["https://example.com/", "//example.com/journal", "/\\example.com", "/add", "/nosuchpage", ""] $ \back -> do

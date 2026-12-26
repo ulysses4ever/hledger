@@ -635,6 +635,13 @@ html.no-js .breakdown-chart {
   border-bottom-left-radius: 0;
 }
 
+/* Under a report, how many archived accounts it leaves out. */
+.archived-note {
+  margin: 6px 0 14px;
+  font-size: 14px;
+  color: var(--account-parents);
+}
+
 /* The amount's calculator (hledger.js). On a phone, a pad of keys at the
    foot of the screen in place of the keyboard, as AndroMoney has: digits
    in the link colour, the operators and AC and DEL on the band, DEL red,

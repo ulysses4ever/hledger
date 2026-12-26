@@ -6,6 +6,9 @@
 
 module Hledger.Web.Widget.Common
   ( accountQuery
+  , archivedAccounts
+  , archivedNote
+  , hiddenArchived
   , accountOnlyQuery
   , balanceReportAsHtml
   , linksRow
@@ -32,6 +35,7 @@ import Control.Monad (unless)
 import Control.Monad.Except (ExceptT, mapExceptT)
 import Data.Foldable (find, for_)
 import Data.List (elemIndex, intersperse)
+import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Time.Calendar (Day)
@@ -43,7 +47,7 @@ import Text.Hamlet (hamletFile)
 import Text.Printf (printf)
 import Yesod
 
-import Hledger.Utils.I18n (Translations, tr, trc)
+import Hledger.Utils.I18n (Translations, tr, trc, trf)
 import Hledger
 import Hledger.Cli.Anchor qualified as Anchor
 import Hledger.Cli.Utils (writeFileWithBackupIfChanged)
@@ -88,15 +92,52 @@ helplink :: Text -> Text -> HtmlUrl r
 helplink topic label _ = H.a ! A.href u ! A.target "hledgerhelp" $ toHtml label
   where u = textValue $ manualurl <> if T.null topic then "" else T.cons '#' topic
 
+-- | The accounts the books have archived: declared with an archived: tag,
+-- or under one that is, and the groups holding no other. They are left out
+-- where accounts are listed: always among those to post to, and in the
+-- balances while they are zero, so that what a page lists still adds up to
+-- its total. Their entries stay in the journal, the registers and searches.
+archivedAccounts :: Journal -> S.Set AccountName
+archivedAccounts j = S.fromList [a | a <- names, a `S.notMember` current]
+  where
+    names = journalAccountNamesDeclaredOrImplied j
+    groups = S.fromList $ concatMap parentAccountNames names
+    used = S.fromList $ journalAccountNamesUsed j
+    archived a = any ((== "archived") . fst) $ journalInheritedAccountTags j a
+    -- the accounts still in use, and the groups they are in
+    current = S.fromList $ concatMap (\a -> a : parentAccountNames a)
+      [a | a <- names, a `S.member` used || a `S.notMember` groups, not (archived a)]
+
+-- | Whether a report leaves out this account's row: it is archived, and
+-- all the row's amounts are zero.
+hiddenArchived :: S.Set AccountName -> AccountName -> [MixedAmount] -> Bool
+hiddenArchived archived a amts = a `S.member` archived && all mixedAmountLooksZero amts
+
+-- | Under a report that leaves out archived accounts, how many, with a
+-- link to show them.
+archivedNote :: Translations -> Int -> (r, [(Text, Text)]) -> HtmlUrl r
+archivedNote trs n target render
+  | n == 0 = mempty
+  | otherwise = H.p ! A.class_ "archived-note" $ do
+      toHtml $ trf trs "Archived accounts not shown: {n}." [("n", T.pack (show n))]
+      " "
+      H.a ! A.href (textValue $ uncurry render target) $ toHtml $ tr trs "Show them"
+
 -- | Render a "BalanceReport" as the sidebar: the accounts as a tree, each
 -- linking to its register, with the account shown marked. (The pages'
 -- links are the top menu, in the layout.)
 balanceReportAsHtml ::
   r -> Bool -> Translations -> Journal -> Text -> [QueryOpt] -> BalanceReport -> HtmlUrl r
-balanceReportAsHtml registerR hideEmpty trs j qparam qopts (items, total) =
+balanceReportAsHtml registerR hideEmpty trs j qparam qopts (allitems, total) =
   $(hamletFile "templates/balance-report.hamlet")
   where
     l = ledgerFromJournal Any j
+    -- Without the archived accounts, but the one being shown, if it is one.
+    archived = archivedAccounts j
+    items = [i | i@(a, _, _, amt) <- allitems, not (hiddenArchived archived a [amt]) || inView a]
+    inView a = matchesAcctSelector a || any ((a <> ":") `T.isPrefixOf`) selected
+    selected = [a | (a, _, _, _) <- allitems, matchesAcctSelector a]
+    hasShownSubAccounts acct = any (\(a, _, _, _) -> (acct <> ":") `T.isPrefixOf` a) items
     hasSubAccounts acct = maybe True (not . null . asubs) $ ledgerAccount l acct
     isInterestingAccount acct = maybe False isInteresting $ ledgerAccount l acct
       where isInteresting a = not (all (mixedAmountLooksZero . bdexcludingsubs) . pdperiods $ adata a) || any isInteresting (asubs a)

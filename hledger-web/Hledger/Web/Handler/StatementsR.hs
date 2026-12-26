@@ -34,7 +34,7 @@ import Data.Time (addDays)
 import Hledger.Web.Import
 import Hledger.Web.ReportPage
 import Hledger.Web.WebOptions
-import Hledger.Web.Widget.Common (accountNameHtml, helplink, linksRow, removeInacct, reportChoices, reportLinks)
+import Hledger.Web.Widget.Common (archivedAccounts, archivedNote, hiddenArchived, accountNameHtml, helplink, linksRow, removeInacct, reportChoices, reportLinks)
 
 getBalancesheetR, getBalancesheetequityR, getIncomestatementR, getCashflowR :: Handler Html
 -- TRANSLATORS: the browser tab titles of the statement pages.
@@ -107,9 +107,16 @@ statementPage here tabtitle spec defaultSection = do
             ropts = rpRopts{balanceaccum_ = accum, period_ = if asOfToday then PeriodTo (addDays 1 today) else period_ rpRopts}
             rspec = rpRspec{ _rsReportOpts = ropts
                            , _rsQuery = if asOfToday then And [_rsQuery rpRspec, Date cutoff] else _rsQuery rpRspec }
-            cbr0 =
+            cbrAll =
               styleAmounts (journalCommodityStylesWith HardRounding j) $
                 compoundBalanceReport rspec j (cbcqueries spec)
+            -- The archived accounts' rows are left out while they are zero,
+            -- unless asked for.
+            showArchived = lookup "archived" params == Just "1"
+            archived = archivedAccounts j
+            isHidden r = not showArchived && hiddenArchived archived (displayFull (prrName r)) (prrTotal r : prrAmounts r)
+            hiddenCounts = [length (filter isHidden (prRows r)) | (_, r, _) <- cbrSubreports cbrAll]
+            cbr0 = cbrAll{cbrSubreports = [(t, r{prRows = filter (not . isHidden) (prRows r)}, inc) | (t, r, inc) <- cbrSubreports cbrAll]}
             cbr =
               applySubreportTitles ropts $
                 cbr0{cbrTitle = effectiveTitle ropts $ compoundBalanceReportTitle spec rpRopts override cbr0}
@@ -184,7 +191,10 @@ statementPage here tabtitle spec defaultSection = do
                 (_, body, subtotals) : _ -> ([(Nothing, body, [])], subtotals)
                 [] -> (sections, relinkRows cbrpNetRows)
             noRows = all (\(_, r, _) -> null $ prRows r) . cbrSubreports
-            empty = noRows cbr
+            empty = noRows cbrAll
+            hiddenCount = case shown of
+              OneSection i | several -> sum $ take 1 $ drop i hiddenCounts
+              _ -> sum hiddenCounts
             -- An empty report with zero balances hidden may have them all: look again showing them.
             zerosHidden = hideEmpty && not (noRows $ compoundBalanceReport rspec{_rsReportOpts = ropts{empty_ = True}} j (cbcqueries spec))
         Yesod.toWidget $ H.h2 $ H.toHtml $ withFilter $ cbrTitle cbr
@@ -197,7 +207,9 @@ statementPage here tabtitle spec defaultSection = do
           then Yesod.toWidget $ emptyNotice trs zerosHidden (q == Any && rpSpan == nulldatespan)
           -- The sections name the accounts' top levels (Assets, Liabilities,
           -- ...), so the names leave them out, as the journal's do.
-          else Yesod.toWidget $ reportTable (accountNameHtml True) [header] shownSections footer
+          else do
+            Yesod.toWidget $ reportTable (accountNameHtml True) [header] shownSections footer
+            Yesod.toWidget $ archivedNote trs hiddenCount (here, params ++ [("archived", "1")])
 
 -- | What an empty statement shows instead of a table: that its accounts
 -- all have zero balances, which are hidden; or, for the whole journal,

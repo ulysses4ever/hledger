@@ -220,6 +220,23 @@ and switch when it changes.
 
 Editing, uploading and downloading journal files is described [below](#editing-uploading-downloading).
 
+## Archived accounts
+
+An account you no longer use can be archived, by giving its declaration an `archived:` tag
+(with a date or a note, if you like):
+
+```journal
+account assets:bank:oldbank   ; archived:2019-12-14, closed
+```
+
+Accounts under it are archived with it.
+Archived accounts are left out where accounts are listed:
+the sidebar, the balance sheet and the other reports, and the lists in the add form.
+A report says how many it left out, with a link to show them.
+One whose balance is not zero is still shown in the sidebar and the reports, so that what they list adds up to their totals.
+An archived account's entries stay in the journal, its register and searches,
+and on the command line `not:tag:archived` leaves its postings out.
+
 # CUSTOMISING THE LOOK
 
 With `--css FILE`, hledger-web adds your own stylesheet to every page, after its own,

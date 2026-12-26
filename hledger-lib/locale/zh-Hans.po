@@ -1832,3 +1832,13 @@ msgstr "确定"
 #: hledger-web/templates/default-layout.hamlet
 msgid "Show the accounts"
 msgstr "显示账户"
+
+#. hledger-web: under a report that leaves out archived accounts.
+#: hledger-web/Hledger/Web/Widget/Common.hs
+msgid "Archived accounts not shown: {n}."
+msgstr "未显示的已归档账户：{n}。"
+
+#. hledger-web: under a report that leaves out archived accounts.
+#: hledger-web/Hledger/Web/Widget/Common.hs
+msgid "Show them"
+msgstr "显示"

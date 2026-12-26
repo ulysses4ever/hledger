@@ -1749,3 +1749,13 @@ msgstr "OK"
 #: hledger-web/templates/default-layout.hamlet
 msgid "Show the accounts"
 msgstr "Mostrar las cuentas"
+
+#. hledger-web: under a report that leaves out archived accounts.
+#: hledger-web/Hledger/Web/Widget/Common.hs
+msgid "Archived accounts not shown: {n}."
+msgstr "Cuentas archivadas que no se muestran: {n}."
+
+#. hledger-web: under a report that leaves out archived accounts.
+#: hledger-web/Hledger/Web/Widget/Common.hs
+msgid "Show them"
+msgstr "Mostrarlas"

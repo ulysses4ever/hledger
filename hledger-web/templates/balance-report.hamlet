@@ -7,7 +7,7 @@ $forall (acct, adisplay, aindent, abal) <- items
      :hideEmpty && not (isInterestingAccount acct):.hide>
     <td .acct :not (isInterestingAccount acct):.empty>
       <div .ff-wrapper>
-        $if hasSubAccounts acct
+        $if hasShownSubAccounts acct
           <button type=button .tree-toggle aria-expanded=true aria-label=#{tr trs "Fold the accounts under this one"} data-collapse=#{tr trs "Fold the accounts under this one"} data-expand=#{tr trs "Unfold the accounts under this one"}>
         $else
           <span .tree-leaf aria-hidden="true">
