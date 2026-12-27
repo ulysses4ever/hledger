@@ -6,7 +6,9 @@
 -- period is chosen as on the journal and the registers (the band). Beside
 -- the ring, a chart follows what is shown over the periods before, one
 -- line at a time: the whole, or a part of the ring picked from a list
--- (hledger.js draws it).
+-- (hledger.js draws it). All of it can be narrowed to the entries that
+-- touch one account, or a group of them (the salary paid into the joint
+-- account, what the credit cards paid for), picked in the band.
 
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -18,18 +20,22 @@ module Hledger.Web.Handler.BreakdownR
   ) where
 
 import Data.Aeson.Text (encodeToLazyText)
+import Data.Function (on)
 import Data.List (sortOn)
+import Data.List.NonEmpty qualified as NE
 import Data.Map.Strict qualified as M
 import Data.Ord (Down(..))
+import Data.Set qualified as S
 import Data.Text qualified as T
 import Data.Time (formatTime)
+import Text.Hamlet (hamletFile)
 import Text.Printf (printf)
 
 import Hledger
 import Hledger.Utils.I18n (tr, trTimeLocale)
 import Hledger.Web.Import
 import Hledger.Web.WebOptions (WebOpts(..))
-import Hledger.Web.Widget.Common (accountNameAsHtml, accountOnlyQuery, accountQuery)
+import Hledger.Web.Widget.Common (accountNameAsHtml, accountOnlyQuery, accountQuery, touchingAccountQuery)
 import Hledger.Web.Widget.Period (pagePeriod, periodBand, periodParam)
 
 -- | One part of the breakdown: what it is called, how much, and where it leads.
@@ -57,6 +63,7 @@ getBreakdownR = do
   require ViewPermission
   mkindparam <- lookupGetParam "kind"
   macct <- mfilter (not . T.null) <$> lookupGetParam "acct"
+  mthrough <- mfilter (not . T.null) <$> lookupGetParam "account"
   mperiod <- lookupGetParam "period"
   urlRender <- getUrlRenderParams
   shown <- case pagePeriod today (alltime_ opts) qparam q mperiod of
@@ -77,9 +84,12 @@ getBreakdownR = do
     isExpense = isType Expense
     isRevenue = isType Revenue
     -- The period's entries, as of today, matching the search (its dates
-    -- chose the period).
+    -- chose the period), and those of them touching the account picked.
     dateless = filterQuery (not . queryIsDateOrDate2) q
-    txnsIn sp = [ t | t <- jtxns j, spanContainsDate sp (tdate t), tdate t <= today, matchesTransaction dateless t ]
+    allTxnsIn sp = [ t | t <- jtxns j, spanContainsDate sp (tdate t), tdate t <= today, matchesTransaction dateless t ]
+    txnsIn = filter (\t -> maybe True (`touches` t) mthrough) . allTxnsIn
+    touches a t = any (\p -> onlyReal p && isWithin a (paccount p)) (tpostings t)
+    isWithin a b = a == b || (a <> ":") `T.isPrefixOf` b
     txns = txnsIn spn
     styles = journalCommodityStylesWith HardRounding j
     onlyReal = isReal
@@ -90,12 +100,15 @@ getBreakdownR = do
       Nothing -> sum (map aquantity (amounts ma))
     qParams = [("q", qparam) | not (T.null qparam)]
     kept = [("kind", kindKey k) | Just k <- [mkind]] ++ [("acct", a) | Just a <- [macct]]
-    -- links on this page keep the period, so that the view stays put
-    linkIn p ps = (BreakdownR, ps ++ [("period", periodParam p)] ++ qParams)
+    -- links on this page keep the period and the account picked, so that
+    -- the view stays put, and the registers list what the figure is made of
+    throughParam mthr = [("account", a) | Just a <- [mthr]]
+    linkIn p ps = (BreakdownR, ps ++ [("period", periodParam p)] ++ throughParam mthrough ++ qParams)
     link = linkIn shown
-    registerLink a = (RegisterR, [("q", accountQuery a), ("period", periodParam shown)])
+    registerWith term = (RegisterR, [("q", T.unwords (term : [touchingAccountQuery a | Just a <- [mthrough]])), ("period", periodParam shown)])
+    registerLink = registerWith . accountQuery
     -- (the entries on an account itself, not those under it)
-    registerOnlyLink a = (RegisterR, [("q", accountOnlyQuery a), ("period", periodParam shown)])
+    registerOnlyLink = registerWith . accountOnlyQuery
     textLabel t = const (toHtml t)
     oneLine = wbToText . showMixedAmountB oneLineNoCostFmt{displayZeroCommodity = True}
     -- The expense and revenue postings, and the transfers: the entries that
@@ -132,7 +145,7 @@ getBreakdownR = do
             | Just a == macct = registerOnlyLink a
             | otherwise = registerLink a
       in Slice (accountNameAsHtml a) amt (qty amt) target Nothing (Just a)
-    under a ps = [p | p <- ps, paccount p == a || (a <> ":") `T.isPrefixOf` paccount p]
+    under a ps = [p | p <- ps, isWithin a (paccount p)]
     slices0 = case (mkind, macct) of
       (Nothing, _) ->
         [ kindSlice Income revenuePs True
@@ -182,7 +195,32 @@ getBreakdownR = do
     entriesLink = case macct of
       Just a -> Just (registerLink a)
       Nothing -> Nothing
-    noBelow = const mempty
+    -- The accounts to pick from: the assets and liabilities touched by
+    -- the entries of what is shown (the kind, the category), so each has
+    -- something to show, the groups that several of them are in, and the
+    -- one picked; by top level, each named without it, except where only
+    -- one part would be left: a person's assets and their cards would both
+    -- read "A" once picked.
+    ownAccounts = S.fromList
+      [ paccount p | t <- allTxnsIn spn, isShown t, p <- tpostings t, onlyReal p
+                   , isType Asset (paccount p) || isType Liability (paccount p) ]
+    isShown t = case mkind of
+      Nothing -> True
+      Just k  -> not $ null $ maybe id under macct $ kindPs k [t]
+    ownGroups =
+      [ g | g <- S.toList $ S.fromList $ concatMap parentAccountNames $ S.toList ownAccounts
+          , let n = length (accountNameComponents g) + 1
+          , S.size (S.map (take n . accountNameComponents) $ S.filter (isWithin g) ownAccounts) > 1 ]
+    topOf = T.takeWhile (/= ':')
+    pickLabel a = case accountNameComponents a of
+      _ : rest@(_ : _ : _) -> T.intercalate " \8250 " rest
+      parts -> T.intercalate " \8250 " parts
+    pickLink mthr = (BreakdownR, kept ++ [("period", periodParam shown)] ++ throughParam mthr ++ qParams)
+    -- (each group: its name, and its accounts: the name, the link, whether picked)
+    accountPicks =
+      [ (T.toTitle (topOf (NE.head g)), [(pickLabel a, pickLink (Just a), Just a == mthrough) | a <- NE.toList g])
+      | g <- NE.groupBy ((==) `on` topOf) $ S.toAscList $ ownAccounts <> S.fromList ownGroups <> foldMap S.singleton mthrough ]
+    accountFilter = $(hamletFile "templates/account-filter.hamlet")
     -- Over time: the periods before the one shown, of its length (a dozen
     -- weeks or months, eight quarters or years), and for each the figure
     -- of what is shown and of each part of the ring, each in its colour

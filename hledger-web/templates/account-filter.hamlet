@@ -1,0 +1,8 @@
+$# In the reports page's band: the account whose entries the page is
+$# narrowed to, or all; picking one goes to it (hledger.js).
+<select .account-filter .form-control :isJust mthrough:.on data-navigate autocomplete=off aria-label=#{tr trs "Account"}>
+  <option value=@?{pickLink Nothing} :isNothing mthrough:selected>#{tr trs "All accounts"}
+  $forall (groupName, picks) <- accountPicks
+    <optgroup label=#{groupName}>
+      $forall (name, target, picked) <- picks
+        <option value=@?{target} :picked:selected>#{name}

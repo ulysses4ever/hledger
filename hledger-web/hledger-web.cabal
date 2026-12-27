@@ -60,6 +60,7 @@ extra-source-files:
     static/js/jquery.flot.tooltip.min.js
     static/js/jquery.js
     static/js/jquery.min.js
+    templates/account-filter.hamlet
     templates/add-form.hamlet
     templates/transaction.hamlet
     templates/balance-links.hamlet

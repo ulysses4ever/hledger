@@ -67,7 +67,7 @@ import Hledger.Web.Application ( makeAppWith )
 import Hledger.Web.Paging (pageNumbers)
 import Hledger.Web.WebOptions  -- ( WebOpts(..), defwebopts, prognameandversion )
 import Hledger.Web.Import hiding (get, j)
-import Hledger.Web.Widget.Common (transactionFragment)
+import Hledger.Web.Widget.Common (accountQuery, touchingAccountQuery, transactionFragment)
 import Hledger.Cli hiding (prognameandversion)
 
 
@@ -578,6 +578,98 @@ hledgerWebTest = do
       statusIs 200
       bodyContains "register?q=inacctonly%3Aincome%3Areimbursements&amp;period=all"
       bodyContains "register?q=inacct%3Aincome%3Areimbursements%3Ainsurance&amp;period=all"
+
+  -- Salary into two banks, one named like the start of the other; a
+  -- receipt split over two categories, paid by card; a transfer; and an
+  -- account with a quote mark in its name.
+  fj <- fmap (either error' id) . runExceptT . journalFinalise biopts "accounts.journal" "" =<<
+          readJournal'' (T.pack $ unlines  -- PARTIAL: readJournal'' should not fail
+            ["2025-01-02 job"
+            ,"    assets:a:bank            300"
+            ,"    income:salary"
+            ,"2025-01-03 job"
+            ,"    assets:a:bank-old         40"
+            ,"    income:salary"
+            ,"2025-01-04 shop"
+            ,"    expenses:food             30"
+            ,"    expenses:home             20"
+            ,"    liabilities:card"
+            ,"2025-01-05 cafe"
+            ,"    expenses:food              9"
+            ,"    assets:bob's"
+            ,"2025-01-06 move"
+            ,"    assets:a:bank-old          6"
+            ,"    assets:a:bank"
+            ,"2025-02-01 later"
+            ,"    expenses:food              8"
+            ,"    assets:later"])
+  runTests "hledger-web reports narrowed to an account" [("allow", "view")] fj $ do
+    let breakdown params = request $ do
+          setMethod "GET"
+          setUrl BreakdownR
+          for_ (("period", "2025-01") : params) $ uncurry addGetParam
+        amount n = "<span class=\"breakdown-amount\">" ++ n ++ "</span>"
+
+    yit "counts only the entries touching the account, and no other account's named like it" $ do
+      breakdown [("kind", "income")]
+      statusIs 200
+      bodyContains (amount "340")
+      breakdown [("kind", "income"), ("account", "assets:a:bank")]
+      statusIs 200
+      bodyContains (amount "300")
+      -- a group: all of its accounts
+      breakdown [("kind", "income"), ("account", "assets:a")]
+      bodyContains (amount "340")
+      -- a receipt paid by card keeps its two categories
+      breakdown [("kind", "expenses"), ("account", "liabilities:card")]
+      bodyContains (amount "30")
+      bodyContains (amount "20")
+      bodyNotContains (amount "39")
+
+    yit "offers the accounts with something to show, the groups several are in, and the one picked" $ do
+      breakdown [("kind", "income")]
+      htmlAllContain "select.account-filter optgroup" "assets"
+      htmlCount "select.account-filter option" 4   -- all, assets › a, a › bank, a › bank-old
+      bodyContains ">assets \8250 a</option>"
+      bodyContains ">a \8250 bank-old</option>"
+      bodyNotContains "card</option>"
+      breakdown [("kind", "expenses")]
+      htmlCount "select.account-filter option" 3   -- all, bob's, card
+      bodyContains ">liabilities \8250 card</option>"
+      bodyNotContains "later</option>"
+      breakdown [("kind", "expenses"), ("account", "assets:a:bank")]
+      htmlCount "select.account-filter option" 4
+      bodyContains "Nothing in this period."
+      htmlAnyContain "select.account-filter option[selected]" "a \8250 bank"
+
+    yit "keeps the account in the page's links, the chart's and the search form" $ do
+      breakdown [("account", "assets:a:bank")]
+      statusIs 200
+      bodyContains "/breakdown?kind=income&amp;period=2025-01&amp;account=assets%3Aa%3Abank\""
+      bodyContains "/breakdown?period=2024-12&amp;account=assets%3Aa%3Abank\""
+      bodyContains "/breakdown?period=2024-12&amp;account=assets%3Aa%3Abank&quot;"
+      bodyContains "<input type=\"hidden\" name=\"account\" value=\"assets:a:bank\">"
+
+    yit "leads to a register of the same entries, adding up to the same figure" $ do
+      breakdown [("kind", "expenses"), ("account", "liabilities:card")]
+      bodyContains "any%3A%22acct%3A%27%5Eliabilities%3Acard%28%3A%7C%24%29%27%22&amp;period=2025-01\""
+      let register acct through = request $ do
+            setMethod "GET"
+            setUrl RegisterR
+            addGetParam "q" (accountQuery acct <> " " <> touchingAccountQuery through)
+            addGetParam "period" "2025-01"
+      register "expenses:food" "liabilities:card"
+      statusIs 200
+      htmlAnyContain "td.amount" "30"
+      bodyNotContains "cafe"
+      register "income:salary" "assets:a:bank"
+      htmlAnyContain "td.amount" "-300"
+      bodyNotContains "-40"
+      -- a quote mark in the name does not end the term
+      register "expenses:food" "assets:bob's"
+      statusIs 200
+      bodyContains "cafe"
+      bodyNotContains "shop"
 
   -- Archived accounts: old and the cards are at zero, gone is not.
   rj <- fmap (either error' id) . runExceptT . journalFinalise biopts "archived.journal" "" =<<

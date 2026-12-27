@@ -327,6 +327,15 @@ Changes which would leave the journal file(s) unparseable or invalid
 
 # REPORTS
 
+The **reports page**, at `/breakdown`, shows where a period's money came from and went to,
+as a ring and a list: income, transfers and expenses first, then the categories of the one you click,
+their subcategories, and last the register of the transactions behind a figure.
+A chart follows what is shown over the periods before.
+The list of accounts beside the period narrows all of it to the transactions touching one account,
+or a group of them: the salary paid into the joint account, say, or what a credit card paid for.
+It offers the accounts with something to show there.
+A transaction is counted whole, so one paid from two accounts shows in full under each.
+
 Besides the journal and account registers, hledger-web can show the
 reports of the command line's
 [balancesheet](hledger.md#balancesheet),

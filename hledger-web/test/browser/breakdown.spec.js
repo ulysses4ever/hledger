@@ -52,6 +52,31 @@ test('a chart beside the ring follows what is shown over the periods before, the
   expect(errors).toEqual([]);
 });
 
+test('an account picked beside the period narrows the page, and stays picked on the way to the register', async ({ page }) => {
+  const errors = watchPageErrors(page);
+  await page.goto('/breakdown?kind=expenses&period=2025-01');
+  const pick = page.locator('.period-band .account-filter');
+  expect(await pick.locator('option').allTextContents()).toEqual(['All accounts', 'bank \u203a checking']);
+  await expect(pick).toHaveValue(/kind=expenses&period=2025-01$/);
+  await pick.selectOption({ label: 'bank \u203a checking' });
+  await expect(page).toHaveURL(/kind=expenses&period=2025-01&account=assets%3Abank%3Achecking/);
+  await expect(pick).toHaveClass(/\bon\b/);
+  // the period steps and changes length with it
+  await page.locator('.period-band a.period-next').click();
+  await expect(page).toHaveURL(/period=2025-02.*account=assets%3Abank%3Achecking/);
+  await page.locator('.period-length').selectOption({ label: 'Year' });
+  await expect(page).toHaveURL(/period=2025&.*account=assets%3Abank%3Achecking/);
+  await page.locator('.breakdown-list a').first().click();
+  await page.locator('.breakdown-list a').first().click();
+  await expect(page).toHaveURL(/\/register\?q=inacct%3Aexpenses%3Afood%3Agroceries.*any%3A/);
+  await expect(page.locator('#main-content')).toContainText('Grocer Green');
+  // and all accounts drops it
+  await page.goto('/breakdown?period=2025-01&account=assets%3Abank%3Achecking');
+  await pick.selectOption({ label: 'All accounts' });
+  await expect(page).toHaveURL(/\/breakdown\?period=2025-01$/);
+  expect(errors).toEqual([]);
+});
+
 test('the way back up is a path of links, and the period band steps the breakdown', async ({ page }) => {
   await page.goto('/breakdown?kind=expenses&acct=expenses%3Afood&period=2025-02');
   await expect(page.locator('.period-name')).toHaveText('February 2025');

@@ -1864,6 +1864,24 @@ a:focus > .account-name > * {
   font-size: 14px;
   vertical-align: middle;
 }
+/* the account the reports page is narrowed to, beside it, or on a line of
+   its own where there is no room; set apart while one is picked, since it
+   changes every figure on the page */
+.period-band .account-filter {
+  display: inline-block;
+  width: auto;
+  max-width: 100%;
+  height: 28px;
+  margin: 2px 0 2px 8px;
+  padding: 2px 6px;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.period-band .account-filter.on {
+  border-color: var(--link);
+  font-weight: 600;
+}
 .period-totals {
   font-size: 14px;
   color: var(--account-parents);

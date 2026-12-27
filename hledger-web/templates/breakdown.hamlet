@@ -1,7 +1,7 @@
 $# The breakdown page (BreakdownR): the period's band, the way back up,
 $# the ring chart, the total, and the list of parts, each a link deeper.
 <div .breakdown-page>
-  ^{periodBand trs BreakdownR qparam kept today shown noBelow}
+  ^{periodBand trs BreakdownR qparam (kept ++ throughParam mthrough) today shown accountFilter}
 
   <p .breakdown-path>
     $forall (isFirst, isLast, name, target) <- pathRows

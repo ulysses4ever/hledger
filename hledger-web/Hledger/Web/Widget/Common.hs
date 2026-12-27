@@ -10,6 +10,7 @@ module Hledger.Web.Widget.Common
   , archivedNote
   , hiddenArchived
   , accountOnlyQuery
+  , touchingAccountQuery
   , balanceReportAsHtml
   , linksRow
   , reportChoices
@@ -229,6 +230,15 @@ accountQuery = ("inacct:" <>) .  quoteIfSpaced
 
 accountOnlyQuery :: AccountName -> Text
 accountOnlyQuery = ("inacctonly:" <>) . quoteIfSpaced
+
+-- | A search term for the entries that touch an account or one under it.
+-- Unlike acct:, it keeps all of an entry's postings, so that in another
+-- account's register the amounts are still that account's own. The
+-- pattern is quoted within the term, and a quote mark in the name, which
+-- would end it, is matched as any character.
+touchingAccountQuery :: AccountName -> Text
+touchingAccountQuery a = "any:\"acct:'" <> T.map unquote (reString (accountNameToAccountRegex a)) <> "'\""
+  where unquote c = if c `elem` ['\'', '"'] then '.' else c
 
 -- | An account name as html, for the journal's and the register's rows:
 -- its top level, its other parents and its leaf, each in a span of its own

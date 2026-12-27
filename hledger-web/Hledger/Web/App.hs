@@ -587,6 +587,7 @@ keptAccum route =
 -- | The query parameters a page's own links keep.
 keptParamNames :: Route App -> [Text]
 keptParamNames route
+  | route == BreakdownR       = ["period", "accum", "account"]
   | route `elem` reportRoutes = ["period", "accum"]
   | route == RegisterR        = ["accum"]
   | otherwise                 = []
