@@ -647,8 +647,13 @@ html.no-js .breakdown-chart {
    in the link colour, the operators and AC and DEL on the band, DEL red,
    a tall OK green, a wide 0; above the keys, the sum's result. The form
    makes room under itself while it is open, so the fields can scroll
-   above it; the amount it is keying into is marked. Elsewhere, a sum's
-   result under the field it is typed into. */
+   above it; the amount it is keying into is marked. The keys are as tall
+   as the screen allows, within reason, and on a wide one keep together in
+   the middle. Elsewhere, a sum's result under the field it is typed into. */
+#addform {
+  --calc-row: clamp(30px, 6.2vh, 48px);
+  --calc-height: calc(5 * var(--calc-row) + 34px);
+}
 #addform .calc-pad {
   position: fixed;
   right: 0;
@@ -661,24 +666,35 @@ html.no-js .breakdown-chart {
   box-shadow: 0 -4px 14px rgba(0, 0, 0, .18);
 }
 #addform .calc-preview {
-  height: 30px;
-  padding: 5px 14px 0;
-  font-size: 17px;
+  max-width: 420px;
+  height: 28px;
+  margin: 0 auto;
+  padding: 4px 14px 0;
+  font-size: 16px;
   font-variant-numeric: tabular-nums;
   text-align: right;
   color: var(--account-parents);
 }
+#addform .calc-preview:empty {
+  display: none;
+}
+#addform .calc-preview:empty + .calc-keys {
+  border-top: 0;
+}
 #addform .calc-keys {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  grid-auto-rows: 58px;
+  grid-auto-rows: var(--calc-row);
+  max-width: 420px;
+  margin: 0 auto;
   gap: 1px;
   background-color: var(--border);
   border-top: 1px solid var(--border);
 }
 #addform .calc-key {
   padding: 0;
-  font-size: 26px;
+  font-size: calc(var(--calc-row) * .5);
+  line-height: 1;
   color: var(--link, #2e6da4);
   background-color: var(--surface);
   border: 0;
@@ -699,14 +715,14 @@ html.no-js .breakdown-chart {
 }
 #addform .calc-fn,
 #addform .calc-del {
-  font-size: 22px;
+  font-size: calc(var(--calc-row) * .42);
 }
 #addform .calc-del {
   color: var(--negative);
 }
 #addform .calc-ok {
   grid-row: span 2;
-  font-size: 24px;
+  font-size: calc(var(--calc-row) * .46);
   font-weight: 600;
   color: var(--income);
 }
@@ -714,7 +730,7 @@ html.no-js .breakdown-chart {
   grid-column: span 2;
 }
 #addform.calc-open {
-  padding-bottom: 340px;
+  padding-bottom: var(--calc-height);
 }
 /* In the add dialog, the pad is part of the dialog: as wide as it is, and
    stuck to its foot while the form scrolls above. (Fixed to the screen, it
@@ -722,6 +738,8 @@ html.no-js .breakdown-chart {
    the box's edges: the outer keys lost their sides.) */
 dialog #addform .calc-pad {
   position: sticky;
+  right: auto;
+  left: auto;
   margin: 15px -15px -15px;
 }
 dialog #addform.calc-open {
@@ -729,7 +747,22 @@ dialog #addform.calc-open {
 }
 /* An amount scrolled to stops above the pad, not under it. */
 #addform.calc-open .amount-input {
-  scroll-margin-bottom: 340px;
+  scroll-margin-bottom: calc(var(--calc-height) + 12px);
+}
+/* A phone's add dialog fits its screen without scrolling (iPhone SE up). */
+@media screen and (max-width: 767px) {
+  #addmodal .modal-header {
+    padding-top: 8px;
+    padding-bottom: 7px;
+  }
+}
+/* The form still scrolls behind the pad, without a bar drawn over it. */
+dialog:has(.calc-open) {
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+dialog:has(.calc-open)::-webkit-scrollbar {
+  display: none;
 }
 #addform .amount-input[readonly] {
   background-color: var(--surface);

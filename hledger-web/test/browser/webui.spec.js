@@ -708,6 +708,25 @@ test.describe('the amount keypad on a touch phone', () => {
     expect(pageErrors).toEqual([]);
   });
 
+  test('the keys scale with the screen, and the form fits a small phone unscrolled', async ({ page }) => {
+    const key = page.locator('#addform .calc-key[data-key="7"]');
+    const heights = [];
+    for (const [width, height] of [[375, 647], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.goto('/journal');
+      await page.locator('#tabbar .tab-add').tap();
+      await expect(key).toBeVisible();
+      heights.push((await key.boundingBox()).height);
+      const pad = await page.locator('#addform .calc-pad').boundingBox();
+      expect(pad.height).toBeLessThan(height * 0.36);
+      await page.locator('#addform .calc-key[data-key=ok]').tap();
+      const spare = await page.locator('#addmodal').evaluate(d => [d.scrollHeight - d.clientHeight, d.scrollWidth - d.clientWidth]);
+      expect(spare).toEqual([0, 0]);
+    }
+    expect(heights[0]).toBeGreaterThanOrEqual(38);
+    expect(heights[1]).toBeGreaterThan(heights[0]);
+  });
+
   // iOS cuts what reaches past a scrolling dialog at the dialog's edges
   test('in the dialog, the keypad keeps within it, at its foot, and covers no amount being keyed', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
