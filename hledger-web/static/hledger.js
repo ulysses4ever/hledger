@@ -838,9 +838,15 @@ function calcInit() {
       var k = e.target.closest('.calc-key');
       if (k && target) { press(k.dataset.key); }
     });
-    // a tap on something that takes no focus closes it too, once done
+    // a tap on something that takes no focus closes it too, once done; not
+    // the tap that opened it, though, whose end can fall on something else,
+    // as opening scrolls the amount clear of the pad
+    var pressed = null;
+    document.addEventListener('pointerdown', function(e) { pressed = e.target; }, true);
     document.addEventListener('click', function(e) {
-      if (target && !pad.contains(e.target) && e.target !== target) { close(); }
+      var opened = pressed === target;
+      pressed = null;
+      if (target && !opened && !pad.contains(e.target) && e.target !== target) { close(); }
     }, true);
     var dialog = form.closest('dialog');
     if (dialog) { dialog.addEventListener('close', close); }

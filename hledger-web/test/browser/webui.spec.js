@@ -708,6 +708,39 @@ test.describe('the amount keypad on a touch phone', () => {
     expect(pageErrors).toEqual([]);
   });
 
+  // iOS cuts what reaches past a scrolling dialog at the dialog's edges
+  test('in the dialog, the keypad keeps within it, at its foot, and covers no amount being keyed', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.goto('/journal');
+    await page.locator('#tabbar .tab-add').tap();
+    const pad = page.locator('#addform .calc-pad');
+    await expect(pad).toBeVisible();
+    const fits = async () => {
+      const d = await page.locator('#addmodal').boundingBox();
+      const p = await pad.boundingBox();
+      expect(p.x).toBeGreaterThanOrEqual(d.x);
+      expect(p.x + p.width).toBeLessThanOrEqual(d.x + d.width);
+      expect(p.width).toBeGreaterThan(d.width - 4);
+      expect(Math.abs(p.y + p.height - (d.y + d.height))).toBeLessThanOrEqual(2);
+    };
+    await fits();
+    // still there with the form scrolled to its end, below the Save button
+    await page.locator('#addmodal').evaluate(d => { d.scrollTop = d.scrollHeight; });
+    await fits();
+    const save = await page.locator('#addform button[name=submit]').boundingBox();
+    expect(save.y + save.height).toBeLessThanOrEqual((await pad.boundingBox()).y);
+    // a split's later amount, further down the form, comes above the pad
+    await pad.locator('.calc-key[data-key=ok]').tap();
+    await page.locator('#addrow').tap();
+    const amount = page.locator('#addform input[name=amount]:visible').last();
+    await amount.tap();
+    await expect(pad).toBeVisible();
+    const a = await amount.boundingBox();
+    expect(a.y + a.height).toBeLessThanOrEqual((await pad.boundingBox()).y);
+    await fits();
+    expect(pageErrors).toEqual([]);
+  });
+
 });
 
 test.describe('keyboard shortcuts', () => {

@@ -716,6 +716,21 @@ html.no-js .breakdown-chart {
 #addform.calc-open {
   padding-bottom: 340px;
 }
+/* In the add dialog, the pad is part of the dialog: as wide as it is, and
+   stuck to its foot while the form scrolls above. (Fixed to the screen, it
+   reached past the dialog, and iOS cuts what is inside a scrolling box at
+   the box's edges: the outer keys lost their sides.) */
+dialog #addform .calc-pad {
+  position: sticky;
+  margin: 15px -15px -15px;
+}
+dialog #addform.calc-open {
+  padding-bottom: 0;
+}
+/* An amount scrolled to stops above the pad, not under it. */
+#addform.calc-open .amount-input {
+  scroll-margin-bottom: 340px;
+}
 #addform .amount-input[readonly] {
   background-color: var(--surface);
   cursor: pointer;
