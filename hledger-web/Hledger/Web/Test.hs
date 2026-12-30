@@ -2226,7 +2226,7 @@ hledgerWebTest = do
               , "note" .= ("milk, eggs" :: T.Text) ]
             keeps what fields kept = checked fields >>= \v -> assertEq what v (object kept)
             text k v = k .= (v :: T.Text)
-        keeps "a valid reading" whole whole
+        keeps "a valid reading" whole (text "currency" "$" : whole)
         keeps "nothing valid"
           [ text "amount" "abc", text "date" "12/29/2026", text "category" "expenses:nope"
           , text "account" "expenses:food:groceries", text "payee" (T.replicate 81 "x"), text "note" "milk\neggs" ] []
@@ -2236,13 +2236,16 @@ hledgerWebTest = do
         keeps "not strings" ["amount" .= (5 :: Int), "payee" .= object [text "name" "Corner Market"]] []
         for_ ["0", "0.00", "-5", "1.234", "1,234.00", "5.", ".5", "$5", " 5", "1234567890123"] $ \a ->
           keeps ("the amount " ++ T.unpack a) [text "amount" a] []
-        keeps "an amount of 12 characters" [text "amount" "123456789.12"] [text "amount" "123456789.12"]
+        keeps "an amount of 12 characters" [text "amount" "123456789.12"] [text "amount" "123456789.12", text "currency" "$"]
         for_ ["\t", "\0", "\ESC", "\x2028"] $ \c ->
           keeps ("text with " ++ show c) [text "payee" ("Corner" <> c <> "Market"), text "note" ("milk" <> c)] []
         for_ ["2026-02-30", "2026-2-3", "2026-12-29 "] $ \a ->
           keeps ("the date " ++ T.unpack a) [text "date" a] []
         keeps "a currency of the books" [text "amount" "5", text "currency" "EUR"] [text "amount" "5", text "currency" "EUR"]
-        keeps "an unsure currency" [text "amount" "5", text "currency" ""] [text "amount" "5"]
+        -- an amount in no currency named is in the default one, and the answer says so
+        for_ [[], [text "currency" ""], ["currency" .= Null]] $ \c ->
+          keeps "an unsure currency" (text "amount" "5" : c) [text "amount" "5", text "currency" "$"]
+        keeps "no currency without an amount" [text "currency" "", text "payee" "Corner Market"] [text "payee" "Corner Market"]
         keeps "a currency not in the books" [text "amount" "5", text "currency" "XYZ", text "payee" "Corner Market"] [text "payee" "Corner Market"]
 
       yit "tells the reader what the books know" $ do

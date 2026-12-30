@@ -37,6 +37,10 @@ highlighting.
   Content-Security-Policy, can rearrange the journal page's parts, and can give the
   entries icons by the account their rows name. This spec starts a second hledger-web,
   with `--css`.
+- `receipt.spec.js` — `--receipt-reader`, filling the add form from a receipt's photo:
+  what is filled and what is kept, on a second scan too, the photo made small enough to
+  send, and what the form says when the receipt was not read. This spec starts a second
+  hledger-web, with a script that stands in for the reader.
 - `month-view.spec.js` — the journal and an account's register open on today's month
   (here `--today`), with links to the months before and after, and the journal says how
   much the month spent and earned. This spec starts a second hledger-web, without the

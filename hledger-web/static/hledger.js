@@ -66,7 +66,7 @@ document.addEventListener('DOMContentLoaded', function() {
     });
     datepicked.addEventListener('change', function() {
       var datefield = document.querySelector('#addform input[name=date]');
-      if (datepicked.value) { datefield.value = datepicked.value; }
+      if (datepicked.value) { datefield.value = datepicked.value; inputEvent(datefield); }
     });
   }
 
@@ -171,6 +171,7 @@ document.addEventListener('DOMContentLoaded', function() {
   entryHoverInit();
   entryRowsInit();
   calcInit();
+  receiptInit();
   messageInit();
   sidebarDrawerInit();
   entryPageInit();
@@ -242,16 +243,20 @@ function addformFocus() {
   // An existing entry's page shows that entry: no today's date, no remembered
   // accounts; only the category list is set from the entry's own account.
   if ('editing' in addform.dataset) { addformCategoryInit(); addformKindInit(); addformPayeeInit(); return; }
-  addform.querySelector('input[name=date]').value = isoDate();
-  var datepicked = document.getElementById('datepicked');
-  if (datepicked) { datepicked.value = isoDate(); }
+  // After a rejected Save the form keeps what was entered.
+  var rejected = 'rejected' in addform.dataset;
+  if (!rejected) {
+    addform.querySelector('input[name=date]').value = isoDate();
+    var datepicked = document.getElementById('datepicked');
+    if (datepicked) { datepicked.value = isoDate(); }
+  }
   addformCategoryInit();
   addformKindInit();
   addformPayeeInit();
   var postings = addform.querySelector('.account-postings');
   var currentRow = postings ? postings.dataset.currentRow : '';
   addform.querySelectorAll('select[name=account]').forEach(function(sel) {
-    if (sel.dataset.row === currentRow) { return; }
+    if (rejected || sel.dataset.row === currentRow) { return; }
     var saved = getCookie('addaccount' + sel.dataset.row);
     if (!saved) { return; }
     var value = decodeURIComponent(saved);
@@ -263,6 +268,7 @@ function addformFocus() {
       sel.value = value;
     }
   });
+  receiptReset();
   // Deferred, so the field is focusable: http://stackoverflow.com/a/7046837
   setTimeout(function() {
     addform.querySelector('input[name=amount]').focus();
@@ -281,6 +287,8 @@ function addformSwapSides() {
   from.value = has(from, wasTo) ? wasTo : '';
   if (!to.value) { to.options[0].selected = true; }
   if (!from.value) { from.options[0].selected = true; }
+  inputEvent(to);
+  inputEvent(from);
 }
 
 // The payee field offers the books' payees as it is typed into: those
@@ -352,7 +360,7 @@ function typeaheadInit(input, list, candidates) {
     list.hidden = !list.children.length;
   }
   function close() { list.hidden = true; active = -1; }
-  function pick(li) { input.value = li.textContent; close(); input.focus(); }
+  function pick(li) { input.value = li.textContent; inputEvent(input); close(); input.focus(); }
   function setActive(i) {
     var items = list.children;
     if (!items.length) { return; }
@@ -380,6 +388,12 @@ function typeaheadInit(input, list, candidates) {
     var li = e.target.closest('li');
     if (li) { e.preventDefault(); pick(li); }
   });
+}
+
+// Tell a field's listeners that it was changed, as typing in it does: for
+// what the person picks and a script here writes (see receiptInit).
+function inputEvent(field) {
+  field.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 function isoDate() {
@@ -550,6 +564,8 @@ function addformAddPosting() {
   // The cloned row may carry error styling from a previous failed submit.
   newrow.querySelectorAll('.has-error').forEach(function(el) { el.classList.remove('has-error'); });
   newrow.querySelectorAll('.error-block').forEach(function(el) { el.remove(); });
+  // Nor is what it holds from a receipt.
+  newrow.querySelectorAll('.from-receipt').forEach(function(el) { el.classList.remove('from-receipt'); });
 
   var account = newrow.querySelector('select[name=account]');
   var amount = newrow.querySelector('input[name=amount]');
@@ -816,7 +832,7 @@ function calcInit() {
     } else {
       v = (v === '0' ? '' : v) + key;
     }
-    target.value = v;
+    if (v !== target.value) { target.value = v; inputEvent(target); }
     preview.textContent = result(target);
   }
   if (touch) {
@@ -857,6 +873,216 @@ function calcInit() {
   }
   // whatever is left as a sum is worked out before the form goes
   form.addEventListener('submit', function() { close(); amounts().forEach(settle); hideInline(); }, true);
+}
+
+//----------------------------------------------------------------------
+// FILLING THE ADD FORM FROM A RECEIPT
+//
+// With --receipt-reader, a camera button beside the add form's heading
+// takes or picks a photo of a receipt, which the server has read (see
+// ReceiptR), and what was read fills the form, tinted until it is touched.
+// What the person has typed or picked since the form opened is never
+// changed; what the form opened with gives way to the receipt.
+
+// Counts the scans, so that an answer can tell if it is still wanted.
+var receiptScans = 0;
+
+function receiptInit() {
+  var form = document.getElementById('addform');
+  var button = document.getElementById('receipt-button');
+  var file = document.getElementById('receipt-file');
+  if (!form || !button || !file) { return; }
+  button.addEventListener('click', function() { file.click(); });
+  file.addEventListener('change', function() {
+    var photo = file.files[0];
+    file.value = '';   // (so that the same photo can be picked again)
+    if (photo) { receiptScan(photo); }
+  });
+  var touched = function(e) {
+    var el = e.target;
+    receiptTouch(el);
+    // an amount typed is in the currency shown beside it, and a category
+    // picked empties the list of its accounts
+    if (el === form.querySelector('input[name=amount]')) { receiptTouch(form.querySelector('.currency-select')); }
+    if (el.matches('.category-select')) { receiptUntint(form.querySelector('select[name=account][data-row="1"]')); }
+  };
+  form.addEventListener('input', touched);
+  form.addEventListener('change', touched);
+  form.addEventListener('click', function(e) {
+    if (!e.target.closest('.kind-option')) { return; }
+    receiptTouch(form.querySelector('.kind-select'));
+    // (a kind picked empties the category lists)
+    receiptUntint(form.querySelector('.category-select'));
+    receiptUntint(form.querySelector('select[name=account][data-row="1"]'));
+  });
+}
+
+// The person has changed this control.
+function receiptTouch(el) {
+  if (!el) { return; }
+  el.dataset.touched = '1';
+  receiptUntint(el);
+}
+function receiptUntint(el) {
+  if (el) { el.classList.remove('from-receipt'); }
+}
+
+// The form opens: nothing in it is touched, or from a receipt, and a scan
+// still under way is not for it. (Shown again after a rejected Save, what
+// it holds is what the person entered, or let stand: all of it is touched.)
+function receiptReset() {
+  if (!document.getElementById('receipt-button')) { return; }
+  receiptScans++;
+  document.querySelectorAll('#addform [data-touched]').forEach(function(el) { delete el.dataset.touched; });
+  document.querySelectorAll('#addform .from-receipt').forEach(receiptUntint);
+  receiptBusy(false);
+  receiptMessage('');
+  if (document.querySelector('#addform[data-rejected]')) {
+    document.querySelectorAll('#addform input, #addform select').forEach(function(el) { if (el.value) { receiptTouch(el); } });
+    receiptTouch(document.querySelector('#addform .kind-select'));
+  }
+}
+
+// While busy the button is disabled, which takes the focus off it; that is
+// given back afterwards, unless it has gone elsewhere.
+var receiptHadFocus = false;
+function receiptBusy(on) {
+  var button = document.getElementById('receipt-button');
+  if (on) { receiptHadFocus = document.activeElement === button; }
+  button.disabled = on;
+  if (!on && receiptHadFocus) {
+    receiptHadFocus = false;
+    if (document.activeElement === button || document.activeElement === document.body) { button.focus(); }
+  }
+  button.classList.toggle('busy', on);
+  if (on) { button.setAttribute('aria-busy', 'true'); } else { button.removeAttribute('aria-busy'); }
+}
+
+function receiptMessage(text) {
+  var message = document.getElementById('receipt-message');
+  message.hidden = !text;
+  message.textContent = text;
+}
+
+// Have this photo read, and fill the form with what was read.
+function receiptScan(photo) {
+  var button = document.getElementById('receipt-button');
+  var scan = ++receiptScans;
+  receiptMessage('');
+  receiptBusy(true);
+  receiptShrink(photo).then(function(image) {
+    var data = new FormData();
+    data.append('photo', image, 'receipt');
+    data.append('_token', document.querySelector('#addform input[name=_token]').value);
+    return fetch(button.dataset.url, { method: 'POST', body: data });
+  }).then(function(response) {
+    return response.ok ? response.json() : Promise.reject(response);
+  }).then(function(reading) {
+    if (scan !== receiptScans) { return; }
+    receiptBusy(false);
+    var usable = ['amount', 'date', 'payee', 'category', 'account', 'note'].some(function(k) { return reading[k]; });
+    if (usable) { receiptFill(reading); } else { receiptMessage(button.dataset.failed); }
+  }, function(failure) {
+    if (scan !== receiptScans) { return; }
+    receiptBusy(false);
+    receiptMessage(failure && failure.status === 503 ? button.dataset.busy : button.dataset.failed);
+  });
+}
+
+// The photo as a JPEG of at most 1600 pixels on its long side, which is
+// enough to read it by; or as it is, if this browser cannot decode it. The
+// server takes 2 MB at most, so a larger one fails here.
+function receiptShrink(photo) {
+  var limit = 1900000;
+  return new Promise(function(resolve) { resolve(createImageBitmap(photo)); }).then(function(bitmap) {
+    var canvas = document.createElement('canvas');
+    try {
+      var scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      var c = canvas.getContext('2d');
+      c.fillStyle = '#fff';   // (where the image is transparent; a JPEG would have it black)
+      c.fillRect(0, 0, canvas.width, canvas.height);
+      c.imageSmoothingQuality = 'high';
+      c.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    } finally {
+      bitmap.close();
+    }
+    return new Promise(function(resolve) { canvas.toBlob(resolve, 'image/jpeg', 0.85); });
+  }).catch(function() { return null; }).then(function(jpeg) {
+    var image = jpeg || photo;
+    return image.size < limit ? image : Promise.reject();
+  });
+}
+
+// Fill the form with a reading, whose fields the server has checked: each
+// control the person has not touched.
+function receiptFill(reading) {
+  var form = document.getElementById('addform');
+  var kinds = form.querySelector('.kind-select');
+  var category = form.querySelector('.category-select');
+  var within = form.querySelector('select[name=account][data-row="1"]');
+  var isTouched = function(el) { return 'touched' in el.dataset; };
+  var offers = function(sel, v) { return [].some.call(sel.options, function(o) { return o.value === v; }); };
+  var fill = function(el, value) {
+    if (!value || isTouched(el)) { return; }
+    el.dataset.before = el.value;
+    el.value = value;
+    el.classList.add('from-receipt');
+  };
+
+  // what an earlier receipt filled is not this one's: it goes back to what
+  // it was (the category lists are set anew below)
+  form.querySelectorAll('.from-receipt').forEach(function(el) {
+    if (el !== category && el !== within) { el.value = el.dataset.before; }
+    receiptUntint(el);
+  });
+
+  // a receipt is for an expense, unless the person has picked another kind,
+  // or an account of the kind the form opened with
+  if (kinds.dataset.kind !== 'expenses' && ![kinds, category, within].some(isTouched)) {
+    addformSetKind('expenses', '');
+  }
+  var kind = kinds.dataset.kind;
+
+  // the amount and its currency (the server names it) go together: not a figure in one currency
+  // beside another that the person has picked
+  var amount = form.querySelector('input[name=amount]');
+  var currency = form.querySelector('.currency-select');
+  var other = currency && reading.currency && reading.currency !== currency.value;
+  if (reading.amount && !isTouched(amount) && !(other && (isTouched(currency) || !offers(currency, reading.currency)))) {
+    fill(amount, reading.amount);
+    if (currency) { fill(currency, reading.currency); }
+  }
+  var date = form.querySelector('input[name=date]');
+  fill(date, reading.date);
+  document.getElementById('datepicked').value = date.value;
+  if (kind !== 'transfer') { fill(form.querySelector('input[name=description]'), reading.payee); }
+  fill(form.querySelector('input[name=note]'), reading.note);
+
+  if (kind === 'expenses') {
+    if (!isTouched(within)) {
+      var o = addformAccountOptions[0].find(function(o) {
+        return o.value === reading.category && addformKindOf(o.dataset.category) === 'expenses';
+      });
+      if (isTouched(category)) {
+        // the category picked stays, and takes an account of its own only
+        if (o && o.dataset.category !== category.value) { o = null; }
+        addformSetCategory(category.value, o ? o.value : '');
+      } else {
+        // (none read: one the form merely remembered would look as if it were)
+        addformSetCategory(o ? o.dataset.category : '', o ? o.value : '');
+        if (o) { category.classList.add('from-receipt'); }
+      }
+      if (o) { within.classList.add('from-receipt'); }
+    }
+    var account = form.querySelector('select[name=account][data-row="2"]');
+    if (offers(account, reading.account)) { fill(account, reading.account); }
+  }
+
+  // the phone's keypad closes, as with its OK
+  var pad = form.querySelector('.calc-pad');
+  if (!pad.hidden) { pad.querySelector('.calc-key[data-key=ok]').click(); }
 }
 
 // A message saying something was done (the server marks it) fades after

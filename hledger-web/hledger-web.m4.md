@@ -89,6 +89,8 @@ Flags:
      --css=FILE             add this stylesheet to every page, after
                             hledger-web's own, to change the look; it is read
                             again when it changes
+     --receipt-reader=CMD   a command, and its arguments separated by spaces,
+                            that reads a receipt photo to fill the add form
      --lang=LANG            show the web UI in this language (en, de, zh); or
                             with auto, use each viewer's browser language if
                             available, otherwise the server's. (Default: the
@@ -204,6 +206,7 @@ The **add form** (press `a`, or click "Add a transaction" in the journal view,
 or on a phone the round + in the tab bar)
 adds a transaction to the main journal file, if the [access level](#permissions) allows it.
 It autocompletes account names and descriptions from your existing entries.
+It can also be [filled from a photo of a receipt](#filling-the-add-form-from-a-receipt).
 
 The **help dialog** (press `?`, or click the question mark button) lists these keyboard shortcuts,
 which work when you are not typing in a field:
@@ -219,6 +222,94 @@ The pages are light or dark, following your OS or browser's color scheme setting
 and switch when it changes.
 
 Editing, uploading and downloading journal files is described [below](#editing-uploading-downloading).
+
+## Filling the add form from a receipt
+
+hledger-web does not read receipts itself, but it can ask a command of yours to.
+With `--receipt-reader=CMD`, the add form has a camera button.
+It takes a photo of a receipt, or picks one you have,
+and the form comes back filled with what the command read, for you to check and save.
+What the receipt filled in is tinted until you change it.
+What you typed or picked yourself is never changed
+(so an amount is not filled in beside another currency that you picked),
+and nothing is saved until you press Save.
+The button is not shown with `--showroom`.
+
+For each photo hledger-web runs the command, which gets one JSON document on its standard input:
+
+```json
+{ "image": "<the photo, in base64>",
+  "media_type": "image/jpeg",
+  "today": "2026-01-31",
+  "currencies": ["$", "EUR"],
+  "categories": ["expenses:food:groceries", "expenses:transport"],
+  "payees": [{"name": "Corner Market", "category": "expenses:food:groceries", "account": "liabilities:card"}],
+  "accounts": [{"name": "liabilities:card", "last4": "4242"}] }
+```
+
+- `media_type` is `image/jpeg`, `image/png` or `image/webp`.
+  The browser makes the photo a JPEG of at most 1600 pixels on its long side, if it can.
+- `currencies` are those the add form offers, its default first.
+- `categories` are the expense accounts the form offers.
+- `payees` are the journal's payees, the most used first, at most 300,
+  each with the expense account and the asset or liability account it is most often entered with.
+  A payee without one of these lacks that key.
+- `accounts` are the asset and liability accounts with known card digits.
+  These come from a `last4:` tag on the account's declaration.
+  Separate several cards' digits with spaces, since a comma would end the tag's value:
+
+```journal
+account liabilities:card   ; last4:4242 1234
+```
+
+The command prints one JSON object on its standard output:
+
+```json
+{ "amount": "37.36", "currency": "", "date": "2026-01-30", "payee": "Corner Market",
+  "category": "expenses:food:groceries", "account": "liabilities:card", "note": "milk, eggs" }
+```
+
+Every key is optional, and an empty string means unsure.
+hledger-web checks each value, and ignores one that is not as follows:
+
+- `amount` - the total paid, above zero: digits, with at most two decimals after a point, and no currency or thousands separators
+- `currency` - one of the `currencies` sent. Leave it empty for the default one,
+  which the amount is then taken to be in.
+  With any other currency the amount is ignored too.
+- `date` - as YYYY-MM-DD
+- `category` - one of the `categories` sent
+- `account` - an asset or liability account the add form offers
+- `payee`, `note` - one line, of at most 80 characters
+
+For example, this reader finds what it can in the text on the receipt
+(`photo_text` stands for the text recognition of your choice):
+
+```python
+#!/usr/bin/env python3
+import base64, json, re, sys
+from my_text_recognition import photo_text
+
+request = json.load(sys.stdin)
+text = photo_text(base64.b64decode(request["image"]))
+total = re.search(r"^total\D*(\d+\.\d\d)$", text, re.I | re.M)
+payee = next((p for p in request["payees"] if p["name"].lower() in text.lower()), {})
+card = next((a["name"] for a in request["accounts"] if any(d in text for d in a["last4"].split())), "")
+json.dump({"amount": total[1] if total else "", "payee": payee.get("name", ""),
+           "category": payee.get("category", ""), "account": card}, sys.stdout)
+```
+
+CMD is split on spaces and run without a shell, so it can have arguments, but no quotes, pipes or variables.
+For those, write a script.
+The command has 30 seconds, after which it is sent SIGTERM;
+a script that wraps another program should `exec` it, so that the signal reaches it.
+Its answer can be at most 64 kB, and at most two photos are read at a time.
+An exit status other than zero, or an answer that is not a JSON object, counts as a failure,
+and the form says that the receipt could not be read.
+What the command writes to its standard error ends up in the server's log.
+
+A photo can be up to 2 MB as sent.
+hledger-web holds it in memory while it is read, and does not store it;
+what the command does with it is up to the command.
 
 ## Archived accounts
 

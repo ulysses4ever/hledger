@@ -21,7 +21,7 @@ import Hledger
 import Hledger.Cli.Commands.Add (appendToJournalFileOrStdout, journalAddTransaction)
 import Hledger.Web.Import
 import Hledger.Web.WebOptions (WebOpts(..))
-import Hledger.Web.Widget.AddForm (addForm, transactionCollapseNewlines)
+import Hledger.Web.Widget.AddForm (addForm, receiptButton, transactionCollapseNewlines)
 
 getAddR :: Handler ()
 getAddR = do
@@ -48,21 +48,24 @@ postAddR = do
       setDoneMessageI (HMsg "Transaction added.")
       -- back to the page the form was opened from
       redirectBack
-    FormMissing -> showForm view enctype
+    FormMissing -> showForm False view enctype
     FormFailure errs -> do
       -- Escape each error, then join the lines with <br>. An unbalanced
       -- transaction's error embeds an excerpt of the submitted entry (account
       -- names, amounts), so it must be escaped; only the <br> we insert is
       -- raw. (Cf EditR, which uses toHtml.)
       mapM_ (setMessage . mconcat . intersperse (preEscapedToHtml ("<br>" :: T.Text)) . map toHtml . T.lines) errs
-      showForm view enctype
+      showForm True view enctype
   where
-    showForm view enctype = do
+    -- after a rejected Save, the form shows what was entered (hledger.js reads data-rejected)
+    showForm rejected view enctype = do
       back <- currentPage
       sendResponse =<< defaultLayout [whamlet|
-        <h2>Add transaction
+        <div .add-page-heading>
+          <h2>Add transaction
+          ^{receiptButton}
         <div .row.add-page>
-          <form#addform.form.col-xs-12.col-sm-11 method=post enctype=#{enctype}>
+          <form#addform.form.col-xs-12.col-sm-11 method=post enctype=#{enctype} :rejected:data-rejected>
             <input type=hidden name=back value=#{back}>
             ^{view}
       |]

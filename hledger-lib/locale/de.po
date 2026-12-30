@@ -1382,3 +1382,18 @@ msgstr "Archivierte Konten, nicht gezeigt: {n}."
 #: hledger-web/Hledger/Web/Widget/Common.hs
 msgid "Show them"
 msgstr "Zeigen"
+
+#. hledger-web: the add form's camera button.
+#: hledger-web/Hledger/Web/Widget/AddForm.hs
+msgid "Scan a receipt"
+msgstr "Einen Kassenbon scannen"
+
+#. hledger-web: a receipt's photo did not fill the add form.
+#: hledger-web/Hledger/Web/Widget/AddForm.hs
+msgid "The receipt could not be read."
+msgstr "Der Kassenbon konnte nicht gelesen werden."
+
+#. hledger-web: a receipt's photo did not fill the add form.
+#: hledger-web/Hledger/Web/Widget/AddForm.hs
+msgid "Too many receipts are being read. Try again in a moment."
+msgstr "Es werden gerade zu viele Kassenbons gelesen. Versuchen Sie es gleich noch einmal."

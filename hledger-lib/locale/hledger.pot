@@ -1758,3 +1758,18 @@ msgstr ""
 #: hledger-web/Hledger/Web/Widget/Common.hs
 msgid "Show them"
 msgstr ""
+
+#. hledger-web: the add form's camera button.
+#: hledger-web/Hledger/Web/Widget/AddForm.hs
+msgid "Scan a receipt"
+msgstr ""
+
+#. hledger-web: a receipt's photo did not fill the add form.
+#: hledger-web/Hledger/Web/Widget/AddForm.hs
+msgid "The receipt could not be read."
+msgstr ""
+
+#. hledger-web: a receipt's photo did not fill the add form.
+#: hledger-web/Hledger/Web/Widget/AddForm.hs
+msgid "Too many receipts are being read. Try again in a moment."
+msgstr ""

@@ -1,5 +1,9 @@
 ^{extra}
 
+$# Why a receipt's photo did not fill the form (hledger.js).
+$if fromReceipt
+  <p #receipt-message .receipt-message role=status hidden>
+
 $# The form in the order the phone money apps have: the kind of entry,
 $# the amount, the date, the category and the account, the payee, the note.
 

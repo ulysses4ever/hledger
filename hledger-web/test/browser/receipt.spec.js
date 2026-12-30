@@ -1,0 +1,489 @@
+// Browser tests for --receipt-reader: a camera button in the add form sends a
+// receipt's photo to be read, and fills in what the person has not. This spec
+// starts its own hledger-web, with a fake reader: a script which keeps the
+// request it got and prints the answer the test prepared.
+const { test, expect } = require('@playwright/test');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { startServer } = require('./server');
+const { watchViolations, watchPageErrors, expectNoViolations } = require('./helpers');
+
+let server, URL, tmpdir, reader;
+
+const READING = {
+  amount: '37.36', date: '2025-02-10', payee: 'Corner Market',
+  category: 'expenses:food:groceries', account: 'liabilities:card', note: 'milk, eggs',
+};
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const FAILED = 'The receipt could not be read.';
+const BUSY = 'Too many receipts are being read. Try again in a moment.';
+
+test.beforeAll(async () => {
+  // starting the server can take longer than the 30s hook timeout, eg on a cold stack
+  test.setTimeout(120000);
+  tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'hledger-web-receipt-'));
+  reader = path.join(tmpdir, 'reader.sh');
+  fs.writeFileSync(reader, '#!/bin/sh\ncat > "$0.request"; cat "$0.response"; exit "$(cat "$0.exit" 2>/dev/null || echo 0)"\n');
+  fs.chmodSync(reader, 0o755);
+  // the fixture has one asset account and no currencies: a card, and two to pick from
+  const journal = path.join(tmpdir, 'receipt.journal');
+  fs.writeFileSync(journal, fs.readFileSync(path.join(__dirname, 'fixture.journal'), 'utf8') + [
+    '', 'commodity $1000.00', 'commodity 1000.00 EUR',
+    'account assets:cash', 'account liabilities:card  ; last4:4242', '',
+  ].join('\n'));
+  ({ child: server, url: URL } = await startServer(
+    ['-f', journal, '--serve', '--host', '127.0.0.1', '--port', '0', '--all-time', '--allow', 'add', '--receipt-reader', reader]));
+});
+
+test.afterAll(() => {
+  try { if (server) process.kill(server.pid); } catch (e) { /* already gone */ }
+  try { fs.rmSync(tmpdir, { recursive: true, force: true }); } catch (e) { /* fine */ }
+});
+
+// In every test, no page error and no policy violation.
+let errors, violations;
+test.beforeEach(async ({ page }) => {
+  violations = await watchViolations(page);
+  errors = watchPageErrors(page);
+});
+test.afterEach(async ({ page }) => {
+  await expectNoViolations(page, violations);
+  expect(errors).toEqual([]);
+});
+
+function readerAnswers(reading, code = 0) {
+  fs.writeFileSync(reader + '.response', typeof reading === 'string' ? reading : JSON.stringify(reading));
+  fs.writeFileSync(reader + '.exit', String(code));
+}
+
+// The form's controls.
+const form = page => {
+  const at = sel => page.locator('#addform ' + sel);
+  return {
+    amount: at('input[name=amount]').first(), currency: at('.currency-select').first(),
+    date: at('input[name=date]'), payee: at('input[name=description]'), note: at('input[name=note]'),
+    category: at('.category-select'), subcategory: at('select[name=account][data-row="1"]'),
+    account: at('select[name=account][data-row="2"]'),
+    kind: k => at(`.kind-option[data-kind=${k}]`), message: at('#receipt-message'),
+    button: page.locator('#receipt-button'),
+  };
+};
+const expectTinted = control => expect(control).toHaveClass(/from-receipt/);
+const expectUntinted = control => expect(control).not.toHaveClass(/from-receipt/);
+
+async function openForm(page) {
+  await page.goto(URL + '/journal');
+  await page.locator('body').press('a');
+  await expect(page.locator('#addmodal')).toBeVisible();
+  return form(page);
+}
+
+const choosePhoto = page =>
+  page.locator('#receipt-file').setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: PNG });
+
+// Scan a receipt read like this, and wait for the answer to be dealt with.
+async function scan(page, reading, code) {
+  readerAnswers(reading, code);
+  const answered = page.waitForResponse('**/receipt');
+  await choosePhoto(page);
+  await answered;
+  await expect(page.locator('#receipt-button')).toBeEnabled();
+}
+
+const setCookies = (page, cookies) =>
+  page.context().addCookies(Object.entries(cookies).map(([name, value]) => ({ name, value: encodeURIComponent(value), url: URL })));
+
+test('a scan fills the form', async ({ page }) => {
+  const f = await openForm(page);
+  await expect(f.button).toHaveAccessibleName('Scan a receipt');
+  await expect(page.locator('#receipt-file')).toBeHidden();
+  await scan(page, READING);
+  await expect(f.amount).toHaveValue('37.36');
+  await expect(f.date).toHaveValue('2025-02-10');
+  await expect(page.locator('#datepicked')).toHaveValue('2025-02-10');
+  await expect(f.payee).toHaveValue('Corner Market');
+  await expect(f.note).toHaveValue('milk, eggs');
+  await expect(f.category).toHaveValue('expenses:food');
+  await expect(f.subcategory).toHaveValue('expenses:food:groceries');
+  await expect(f.account).toHaveValue('liabilities:card');
+  // the reader named no currency: the amount is in the default one
+  await expect(f.currency).toHaveValue('$');
+  for (const c of [f.amount, f.currency, f.date, f.payee, f.note, f.category, f.subcategory, f.account]) await expectTinted(c);
+  await expect(f.message).toBeHidden();
+  // a tint goes when its field is touched
+  await f.payee.press('End');
+  await f.payee.pressSequentially('s');
+  await expectUntinted(f.payee);
+  await expectTinted(f.note);
+  // a row added is copied from the last one, but nothing in it was read
+  await page.locator('#addrow').click();
+  await expectTinted(f.account);
+  await expectUntinted(page.locator('#addform select[name=account]').nth(2));
+  // the form opened again starts clean
+  await page.locator('#addmodal .close').click();
+  await page.locator('body').press('a');
+  await expect(f.payee).toHaveValue('');
+  await expect(page.locator('#addform .from-receipt')).toHaveCount(0);
+});
+
+test('the add page has the button too, and the form filled there can be saved', async ({ page }) => {
+  await page.goto(URL + '/add');
+  await scan(page, { ...READING, payee: 'Corner Shop Saved' });
+  await expect(form(page).payee).toHaveValue('Corner Shop Saved');
+  await page.locator('#addform button[type=submit]').click();
+  await page.goto(URL + '/journal');
+  await expect(page.locator('#main-content')).toContainText('Corner Shop Saved');
+});
+
+test('what was typed is kept', async ({ page }) => {
+  const f = await openForm(page);
+  await f.amount.fill('5');
+  await f.account.selectOption('assets:cash');
+  await scan(page, { ...READING, currency: 'EUR' });
+  await expect(f.payee).toHaveValue('Corner Market');
+  await expect(f.amount).toHaveValue('5');
+  await expect(f.currency).toHaveValue('$');   // what was typed was in this one
+  await expect(f.account).toHaveValue('assets:cash');
+  for (const c of [f.amount, f.currency, f.account]) await expectUntinted(c);
+  for (const c of [f.date, f.payee, f.note, f.category, f.subcategory]) await expectTinted(c);
+});
+
+test('what was typed while the photo was being read is kept, and the button is busy meanwhile', async ({ page }) => {
+  const f = await openForm(page);
+  let answer;
+  const held = new Promise(resolve => { answer = resolve; });
+  await page.route('**/receipt', async route => { await held; await route.continue(); });
+  readerAnswers(READING);
+  await choosePhoto(page);
+  await expect(f.button).toBeDisabled();
+  await expect(f.button).toHaveClass(/busy/);
+  await expect(f.button).toHaveAttribute('aria-busy', 'true');
+  await f.note.fill('for the party');
+  answer();
+  await expect(f.payee).toHaveValue('Corner Market');
+  await expect(f.note).toHaveValue('for the party');
+  await expect(f.button).toBeEnabled();
+  await expect(f.button).not.toHaveClass(/busy/);
+  await expect(f.button).not.toHaveAttribute('aria-busy');
+});
+
+test('an answer that comes after the form was opened again is not for it', async ({ page }) => {
+  const f = await openForm(page);
+  let answer;
+  const held = new Promise(resolve => { answer = resolve; });
+  await page.route('**/receipt', async route => { await held; await route.continue(); });
+  readerAnswers(READING);
+  await choosePhoto(page);
+  await expect(f.button).toBeDisabled();
+  await page.locator('#addmodal .close').click();
+  await page.locator('body').press('a');
+  await expect(f.button).toBeEnabled();
+  const answered = page.waitForResponse('**/receipt');
+  answer();
+  await (await answered).finished();
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve)));   // (the page has dealt with it)
+  await expect(f.payee).toHaveValue('');
+  await expect(f.message).toBeHidden();
+});
+
+test('a payee, a date or a category picked is kept, as one typed is', async ({ page }) => {
+  const f = await openForm(page);
+  await f.payee.pressSequentially('luna');
+  await page.locator('#addform .payee-matches li', { hasText: 'Cafe Luna' }).click();
+  await expect(page.locator('#addform .payee-matches')).toBeHidden();
+  await page.locator('#datepicked').evaluate(d => { d.value = '2025-02-15'; d.dispatchEvent(new Event('change', { bubbles: true })); });
+  await f.category.selectOption('expenses:transport');
+  await scan(page, READING);
+  await expect(f.amount).toHaveValue('37.36');
+  await expect(f.payee).toHaveValue('Cafe Luna');
+  await expect(f.date).toHaveValue('2025-02-15');
+  await expect(f.category).toHaveValue('expenses:transport');
+  await expect(f.subcategory).toHaveValue('expenses:transport:transit');
+  for (const c of [f.payee, f.date, f.category, f.subcategory]) await expectUntinted(c);
+});
+
+test('a category picked takes the subcategory read, if that is one of its own', async ({ page }) => {
+  const f = await openForm(page);
+  await f.category.selectOption('expenses:food');
+  await scan(page, READING);
+  await expect(f.category).toHaveValue('expenses:food');
+  await expectUntinted(f.category);
+  await expect(f.subcategory).toHaveValue('expenses:food:groceries');
+  await expectTinted(f.subcategory);
+});
+
+test('a remembered category is cleared when the receipt gives none', async ({ page }) => {
+  await setCookies(page, { addaccount1: 'expenses:food:dining', addaccount2: 'assets:cash' });
+  const f = await openForm(page);
+  await expect(f.category).toHaveValue('expenses:food');
+  await scan(page, { amount: '37.36' });
+  await expect(f.amount).toHaveValue('37.36');
+  await expect(f.category).toHaveValue('');
+  await expect(f.subcategory).toHaveValue('');
+  // the remembered account stays
+  await expect(f.account).toHaveValue('assets:cash');
+  for (const c of [f.category, f.subcategory, f.account]) await expectUntinted(c);
+});
+
+test('a kind of entry the form opened with gives way to Expense; one picked stays', async ({ page }) => {
+  await setCookies(page, { addkind: 'income' });
+  const f = await openForm(page);
+  await expect(f.kind('income')).toHaveAttribute('aria-pressed', 'true');
+  await scan(page, READING);
+  await expect(f.kind('expenses')).toHaveAttribute('aria-pressed', 'true');
+  await expect(f.subcategory).toHaveValue('expenses:food:groceries');
+
+  // picked: an income has no use for the category and the card
+  await f.kind('income').click();
+  await expectUntinted(f.category);
+  await scan(page, { ...READING, amount: '8.00', payee: 'Corner Shop' });
+  await expect(f.kind('income')).toHaveAttribute('aria-pressed', 'true');
+  await expect(f.amount).toHaveValue('8.00');
+  await expect(f.payee).toHaveValue('Corner Shop');
+  await expect(f.category).toHaveValue('');
+  await expect(f.account).toHaveValue('assets:bank:checking');
+
+  // nor a transfer for the payee
+  await page.locator('#addmodal .close').click();
+  await page.locator('body').press('a');
+  await f.kind('transfer').click();
+  await scan(page, READING);
+  await expect(f.kind('transfer')).toHaveAttribute('aria-pressed', 'true');
+  await expect(f.amount).toHaveValue('37.36');
+  await expect(f.date).toHaveValue('2025-02-10');
+  await expect(f.note).toHaveValue('milk, eggs');
+  await expect(f.payee).toHaveValue('');
+  await expect(f.subcategory).toHaveValue('');
+  await expect(f.account).toHaveValue('assets:bank:checking');
+});
+
+test('an account picked for a remembered kind of entry keeps that kind', async ({ page }) => {
+  await setCookies(page, { addkind: 'transfer' });
+  const f = await openForm(page);
+  await f.subcategory.selectOption('assets:cash');
+  await scan(page, READING);
+  await expect(f.amount).toHaveValue('37.36');
+  await expect(f.kind('transfer')).toHaveAttribute('aria-pressed', 'true');
+  await expect(f.subcategory).toHaveValue('assets:cash');
+});
+
+test('an empty reading, and a failing reader, say so and leave the form as it was', async ({ page }) => {
+  await setCookies(page, { addaccount1: 'expenses:food:dining' });
+  const f = await openForm(page);
+  await f.note.fill('for the party');
+  const today = await f.date.inputValue();
+  const expectUnchanged = async () => {
+    await expect(f.message).toHaveText(FAILED);
+    await expect(f.message).toBeVisible();
+    await expect(f.button).toBeEnabled();
+    await expect(f.amount).toHaveValue('');
+    await expect(f.date).toHaveValue(today);
+    await expect(f.payee).toHaveValue('');
+    await expect(f.note).toHaveValue('for the party');
+    await expect(f.category).toHaveValue('expenses:food');
+    await expect(page.locator('#addform .from-receipt')).toHaveCount(0);
+  };
+  await scan(page, { amount: '', date: '', payee: '' });
+  await expectUnchanged();
+  await scan(page, READING, 1);
+  await expectUnchanged();
+  // the message goes with the next attempt, and with the form opened again
+  await scan(page, READING);
+  await expect(f.message).toBeHidden();
+  await expect(f.amount).toHaveValue('37.36');
+  await scan(page, '{}');
+  await expect(f.message).toBeVisible();
+  await expect(f.amount).toHaveValue('37.36');
+  await page.locator('#addmodal .close').click();
+  await page.locator('body').press('a');
+  await expect(f.message).toBeHidden();
+});
+
+test('a server that is busy, or cannot be reached, says so', async ({ page }) => {
+  const f = await openForm(page);
+  await page.route('**/receipt', route => route.fulfill({ status: 503, json: { error: 'busy' } }));
+  await choosePhoto(page);
+  await expect(f.message).toHaveText(BUSY);
+  await expect(f.button).toBeEnabled();
+  await page.unroute('**/receipt');
+  await page.route('**/receipt', route => route.abort());
+  await choosePhoto(page);
+  await expect(f.message).toHaveText(FAILED);
+  await expect(f.button).toBeEnabled();
+});
+
+test('a second scan replaces the first', async ({ page }) => {
+  const f = await openForm(page);
+  await scan(page, { ...READING, currency: 'EUR' });
+  await expect(f.amount).toHaveValue('37.36');
+  await expect(f.currency).toHaveValue('EUR');
+  await expectTinted(f.currency);
+  await scan(page, { amount: '12.00', payee: 'Corner Shop', category: 'expenses:transport:transit' });
+  await expect(f.amount).toHaveValue('12.00');
+  await expect(f.payee).toHaveValue('Corner Shop');
+  await expect(f.subcategory).toHaveValue('expenses:transport:transit');
+  // nothing of the first receipt is left beside the second's figures
+  await expect(f.currency).toHaveValue('$');
+  await expect(f.note).toHaveValue('');
+  await expect(f.account).toHaveValue('assets:bank:checking');
+  for (const c of [f.note, f.account]) await expectUntinted(c);
+});
+
+test('an amount is not filled beside another currency picked', async ({ page }) => {
+  const f = await openForm(page);
+  await f.currency.selectOption('EUR');
+  // named, or left to be the default one
+  for (const [currency, payee] of [['$', 'Corner Market'], [undefined, 'Corner Shop'], ['', 'Corner Bakery']]) {
+    await scan(page, { ...READING, currency, payee });
+    await expect(f.payee).toHaveValue(payee);
+    await expect(f.date).toHaveValue('2025-02-10');
+    await expect(f.subcategory).toHaveValue('expenses:food:groceries');
+    await expect(f.currency).toHaveValue('EUR');
+    await expectUntinted(f.currency);
+    await expect(f.amount).toHaveValue('');
+  }
+  await scan(page, { ...READING, currency: 'EUR' });
+  await expect(f.amount).toHaveValue('37.36');
+});
+
+test('what was entered is kept when the form is shown again after a rejected Save', async ({ page }) => {
+  const f = await openForm(page);
+  await f.amount.fill('5');
+  await f.date.fill('2025-02-20');
+  await f.payee.fill('Corner Bakery');
+  await f.account.selectOption('assets:cash');
+  await page.locator('#addform button[type=submit]').click();   // (without a category)
+  await expect(page).toHaveURL(/\/add/);
+  await expect(page.locator('#addform .has-error').first()).toBeVisible();
+  await scan(page, READING);
+  await expect(f.note).toHaveValue('milk, eggs');
+  await expect(f.subcategory).toHaveValue('expenses:food:groceries');
+  await expect(f.amount).toHaveValue('5');
+  await expect(f.date).toHaveValue('2025-02-20');
+  await expect(f.payee).toHaveValue('Corner Bakery');
+  await expect(f.account).toHaveValue('assets:cash');
+  for (const c of [f.amount, f.date, f.payee, f.account]) await expectUntinted(c);
+});
+
+test('the button used from the keyboard has the focus again afterwards, unless it went elsewhere', async ({ page }) => {
+  const f = await openForm(page);
+  for (const elsewhere of [false, true]) {
+    let answer;
+    const held = new Promise(resolve => { answer = resolve; });
+    await page.route('**/receipt', async route => { await held; await route.continue(); });
+    readerAnswers(READING);
+    await f.button.focus();
+    await choosePhoto(page);
+    await expect(f.button).toBeDisabled();
+    if (elsewhere) await f.note.focus();
+    answer();
+    await expect(f.button).toBeEnabled();
+    await expect(elsewhere ? f.note : f.button).toBeFocused();
+    await page.unroute('**/receipt');
+  }
+});
+
+test('the busy button keeps still for those who prefer less motion', async ({ page }) => {
+  const f = await openForm(page);
+  const animation = () => f.button.evaluate(b => {
+    b.classList.add('busy');
+    return getComputedStyle(b, '::after').animationName;
+  });
+  expect(await animation()).toBe('receipt-busy');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await animation()).toBe('none');
+});
+
+// The width and height a JPEG's frame header gives.
+function jpegSize(bytes) {
+  expect(bytes.readUInt16BE(0)).toBe(0xffd8);
+  for (let i = 2; i < bytes.length; i += 2 + bytes.readUInt16BE(i + 2)) {
+    const marker = bytes[i + 1];
+    if (marker >= 0xc0 && marker <= 0xc3) return [bytes.readUInt16BE(i + 7), bytes.readUInt16BE(i + 5)];
+  }
+  throw new Error('no frame header');
+}
+
+test('a large photo is sent as a JPEG no wider than 1600', async ({ page }) => {
+  const f = await openForm(page);
+  readerAnswers(READING);
+  await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 3000; canvas.height = 2000;
+    const c = canvas.getContext('2d');
+    c.fillStyle = '#fff'; c.fillRect(0, 0, 3000, 2000);
+    c.fillStyle = '#000'; c.font = '200px sans-serif'; c.fillText('TOTAL 37.36', 300, 1000);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    const files = new DataTransfer();
+    files.items.add(new File([blob], 'large.png', { type: 'image/png' }));
+    const input = document.getElementById('receipt-file');
+    input.files = files.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect(f.amount).toHaveValue('37.36');
+  const request = JSON.parse(fs.readFileSync(reader + '.request', 'utf8'));
+  expect(request.media_type).toBe('image/jpeg');
+  expect(jpegSize(Buffer.from(request.image, 'base64'))).toEqual([1600, 1067]);
+});
+
+test('a file the browser cannot decode is sent as it is, unless it is too large to', async ({ page }) => {
+  const f = await openForm(page);
+  readerAnswers(READING);
+  let posts = 0;
+  page.on('request', r => { if (r.url().endsWith('/receipt')) posts++; });
+  await page.locator('#receipt-file').setInputFiles({ name: 'odd.webp', mimeType: 'image/webp', buffer: Buffer.from('not an image') });
+  await expect(f.amount).toHaveValue('37.36');
+  const request = JSON.parse(fs.readFileSync(reader + '.request', 'utf8'));
+  expect(request.media_type).toBe('image/webp');
+  expect(Buffer.from(request.image, 'base64').toString()).toBe('not an image');
+  await page.locator('#receipt-file').setInputFiles({ name: 'odd.webp', mimeType: 'image/webp', buffer: Buffer.alloc(1900000, 'x') });
+  await expect(f.message).toHaveText(FAILED);
+  await expect(f.button).toBeEnabled();
+  expect(posts).toBe(1);
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('the button is in the dialog\'s header and the keypad closes after a fill', async ({ page }) => {
+    await page.goto(URL + '/journal');
+    await page.locator('#tabbar .tab-add').tap();
+    const f = form(page);
+    const pad = page.locator('#addform .calc-pad');
+    await expect(pad).toBeVisible();
+    // in the header, left of the close button and clear of the title
+    const box = l => l.boundingBox();
+    const header = await box(page.locator('#addmodal .modal-header'));
+    const b = await box(f.button), close = await box(page.locator('#addmodal .modal-header .close'));
+    expect(b.y).toBeGreaterThanOrEqual(header.y);
+    expect(b.y + b.height).toBeLessThanOrEqual(header.y + header.height);
+    expect(b.x + b.width).toBeLessThanOrEqual(close.x);
+    // it opens the browser's chooser, which on a phone offers the camera
+    const chooser = page.waitForEvent('filechooser');
+    await f.button.tap();
+    await chooser;
+    // the pad may be open again by the time the answer comes
+    await f.amount.tap();
+    await expect(pad).toBeVisible();
+    await scan(page, READING);
+    await expect(f.amount).toHaveValue('37.36');
+    await expect(pad).toBeHidden();
+    // an amount keyed on the pad is kept, as one typed is
+    await f.amount.tap();
+    for (const k of ['clear', '5']) await pad.locator(`.calc-key[data-key="${k}"]`).tap();
+    await expectUntinted(f.amount);
+    await scan(page, { ...READING, amount: '8.00', payee: 'Corner Shop' });
+    await expect(f.payee).toHaveValue('Corner Shop');
+    await expect(f.amount).toHaveValue('5');
+  });
+});
+
+test('no button without a reader, nor where no new entry is made', async ({ page, baseURL }) => {
+  for (const url of [baseURL + '/journal', baseURL + '/add', URL + '/transaction/1', URL + '/recurring-new']) {
+    const response = await page.goto(url);
+    expect(response.status(), url).toBe(200);
+    await expect(page.locator('#addform'), url).toHaveCount(1);
+    for (const id of ['button', 'file', 'message']) await expect(page.locator('#receipt-' + id), url).toHaveCount(0);
+  }
+});

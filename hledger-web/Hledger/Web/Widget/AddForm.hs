@@ -10,6 +10,7 @@ module Hledger.Web.Widget.AddForm
   , addFormIn
   , addFormForRule
   , addModal
+  , receiptButton
   , accountsToPostTo
   , currenciesToPick
   , defaultCurrency
@@ -35,8 +36,9 @@ import Yesod
 
 import Hledger.Utils.I18n (Translations, substitutePlaceholders, tr, trc, trf)
 import Hledger
-import Hledger.Web.App (App, currentPage, Handler, Widget, HMsg(..), Route(..), requestTranslations)
+import Hledger.Web.App (App(..), currentPage, Handler, Widget, HMsg(..), Route(..), requestTranslations)
 import Hledger.Web.Settings (widgetFile)
+import Hledger.Web.WebOptions (receiptReaderOn)
 import Hledger.Web.Widget.Common (archivedAccounts)
 import Data.Function ((&))
 import Control.Arrow (right)
@@ -93,11 +95,29 @@ addModal addR j today macct = do
 <dialog #addmodal aria-labelledby="addLabel">
   <div .modal-header>
     <button type="button" .close data-dismiss="modal" aria-label=_{HMsg "Close"}>&times;
+    ^{receiptButton}
     <h3 .modal-title #addLabel>_{HMsg "Add a transaction"}
   <div .modal-body>
     <form#addform.form action=@{addR} method=POST enctype=#{addEnctype}>
       <input type=hidden name=back value=#{back}>
       ^{addView}
+|]
+
+-- | The camera button beside the heading over a new entry's form, which
+-- fills the form from a receipt's photo (hledger.js); nothing when there is
+-- no --receipt-reader. The file input it opens has no capture attribute, so
+-- that a phone offers its photos beside its camera.
+receiptButton :: Widget
+receiptButton = do
+  opts <- appOpts <$> getYesod
+  [whamlet|
+$if isJust (receiptReaderOn opts)
+  <button type=button #receipt-button .receipt-button data-url=@{ReceiptR}
+      data-failed=_{HMsg "The receipt could not be read."}
+      data-busy=_{HMsg "Too many receipts are being read. Try again in a moment."}
+      title=_{HMsg "Scan a receipt"} aria-label=_{HMsg "Scan a receipt"}>
+    <span .glyphicon .glyphicon-camera aria-hidden="true">
+  <input type=file #receipt-file accept="image/*" hidden>
 |]
 
 -- | The form for a transaction: empty for a new one, or filled with an
@@ -121,8 +141,11 @@ addFormForRule j today mtxn = identifyForm "add" (addForm' True Nothing j today 
 addForm' :: Bool -> Maybe AccountName -> Journal -> Day -> Maybe Transaction -> Markup -> MForm Handler (FormResult (Transaction,FilePath), Widget)
 addForm' forRule macct j today mtxn extra = do
   trs <- lift requestTranslations
+  opts <- lift $ appOpts <$> getYesod
   let  -- bindings used in add-form.hamlet
     editing = isJust mtxn
+    -- a new entry can be filled from a receipt (see receiptButton)
+    fromReceipt = not editing && not forRule && isJust (receiptReaderOn opts)
     statusHidden = not editing || forRule
     -- the existing transaction's fields, as the form shows them
     (defPayee, defNote) = case T.breakOn " | " . tdescription <$> mtxn of

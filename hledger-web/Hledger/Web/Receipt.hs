@@ -104,11 +104,15 @@ receiptRequest ReceiptContext{rcToday, rcCurrencies, rcCategories, rcPayees, rcC
 -- | The fields of a reading which the add form can use. The reader may be
 -- mistaken, or misled by what is printed on the receipt, so anything else
 -- is dropped: fields unknown, empty (the reader is unsure) or malformed,
--- and names that are not the books'.
+-- and names that are not the books'. An amount always comes with its
+-- currency, if the books have any: the default one, unless the reader said.
 checkReading :: ReceiptContext -> Value -> Object
-checkReading ReceiptContext{rcCurrencies, rcCategories, rcPayable} reading = KM.fromList
-  [ (k, String v) | (k, valid) <- fields, Just (String v) <- [field k], valid v ]
+checkReading ReceiptContext{rcCurrencies, rcCategories, rcPayable} reading
+  | "amount" `KM.member` valids, not ("currency" `KM.member` valids), defcurrency : _ <- rcCurrencies
+  = KM.insert "currency" (String defcurrency) valids
+  | otherwise = valids
   where
+    valids = KM.fromList [ (k, String v) | (k, valid) <- fields, Just (String v) <- [field k], valid v ]
     field k = case reading of
       Object o -> KM.lookup k o
       _ -> Nothing

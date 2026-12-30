@@ -44,6 +44,7 @@
   --account-parents: #5f6b7a;    /* an account name's parents, set back from its leaf */
   --band: #f2f4f6;               /* the period band at the top of the journal and registers */
   --income: #2e7d32;             /* money earned */
+  --from-receipt: #eaf4e4;       /* a field filled from a receipt */
   --entry-account: #8a5a2b;      /* on a phone, the account a journal entry paid from or into */
 
   /* the account sidebar */
@@ -106,6 +107,7 @@
     --account-parents: #98a2ae;
     --band: #262a31;
     --income: #81c995;
+    --from-receipt: #2b3a2e;
     --entry-account: #d4a373;
 
     --account: var(--text);
@@ -778,6 +780,82 @@ dialog:has(.calc-open)::-webkit-scrollbar {
   font-size: 14px;
   font-variant-numeric: tabular-nums;
   color: var(--account-parents);
+}
+
+/* Filling the form from a receipt (hledger.js): the camera button beside
+   the form's heading, which turns while the photo is being read; what a
+   receipt filled in, tinted until it is touched; and why it did not. */
+.receipt-button {
+  width: 44px;
+  height: 38px;
+  padding: 0;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--add-button);
+  background: none;
+  border: 0;
+  border-radius: 4px;
+}
+.receipt-button:hover {
+  background-color: var(--surface-hover, #e6e6e6);
+}
+.no-js .receipt-button {
+  display: none;
+}
+.receipt-button.busy {
+  background: none;
+}
+.receipt-button.busy .glyphicon {
+  display: none;
+}
+.receipt-button.busy::after {
+  content: "";
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+  border: 2px solid var(--border);
+  border-top-color: var(--add-button);
+  border-radius: 50%;
+  animation: receipt-busy 1s linear infinite;
+}
+@keyframes receipt-busy {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .receipt-button.busy::after {
+    animation: none;
+  }
+}
+/* (bootstrap shows a file input, hidden or not) */
+#receipt-file {
+  display: none;
+}
+.modal-header .receipt-button {
+  float: right;
+  margin: -6px 10px -6px 0;
+}
+.add-page-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+/* (the heading's own margins, less what the button is taller by) */
+.add-page-heading .receipt-button {
+  flex: none;
+  margin: 14px 0 4px;
+}
+@media screen and (min-width: 768px) {
+  .add-page-heading .receipt-button {
+    margin: 0 0 6px;
+  }
+}
+#addform .form-control.from-receipt {
+  background-color: var(--from-receipt);
+}
+#addform .receipt-message {
+  margin-bottom: 12px;
+  color: var(--negative);
 }
 
 /* The last posting row's amount is hledger's to work out, so it is not
