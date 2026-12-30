@@ -1706,7 +1706,12 @@ msgstr ""
 
 #. hledger-web: the help's line on a bare search word.
 #: hledger-web/templates/default-layout.hamlet
-msgid "find it in any field: payee, note, account, amount"
+msgid "find it in any field: payee, note, account, comment"
+msgstr ""
+
+#. hledger-web: the help's line on a number searched for.
+#: hledger-web/templates/default-layout.hamlet
+msgid "find the entries of that amount (74 also finds 74.99)"
 msgstr ""
 
 #. hledger-web: the amount's calculator keypad.

@@ -200,6 +200,10 @@ and Search, which opens the search form, out of sight there until asked for or a
 
 The **search form** filters every view with hledger's [query](hledger.md#queries) syntax,
 eg `expenses date:thismonth`; the help dialog summarises the query types.
+A bare word finds the entries that have it in any field.
+A bare number, such as `74`, `$74` or `4,321.09`, finds the entries with a posting of that amount, whatever its sign and currency.
+With decimals the amount must be exactly that; without them any cents will do (`74` finds 74.99 too),
+and entries with those digits in their description, code or account names are also found.
 The current view and search are reflected in the URL, so views can be bookmarked and shared.
 
 The **add form** (press `a`, or click "Add a transaction" in the journal view,

@@ -1707,8 +1707,13 @@ msgstr "Transacción"
 
 #. hledger-web: the help's line on a bare search word.
 #: hledger-web/templates/default-layout.hamlet
-msgid "find it in any field: payee, note, account, amount"
-msgstr "buscarlo en cualquier campo: beneficiario, nota, cuenta, importe"
+msgid "find it in any field: payee, note, account, comment"
+msgstr "buscarlo en cualquier campo: beneficiario, nota, cuenta, comentario"
+
+#. hledger-web: the help's line on a number searched for.
+#: hledger-web/templates/default-layout.hamlet
+msgid "find the entries of that amount (74 also finds 74.99)"
+msgstr "buscar los asientos de ese importe (74 también encuentra 74.99)"
 
 #. hledger-web: the amount's calculator keypad.
 #: hledger-web/templates/add-form.hamlet

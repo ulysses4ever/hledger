@@ -19,12 +19,15 @@ and then Application.hs completes the job.
 module Hledger.Web.App where
 
 import Control.Applicative ((<|>))
-import Control.Monad (filterM, forM_, join, mfilter, when, unless)
+import Control.Monad (filterM, forM_, guard, join, mfilter, when, unless)
 -- import Control.Monad.Except (runExceptT)  -- now re-exported by Hledger
+import Data.Bifunctor (first)
 import Data.ByteString.Base64 qualified as B64
 import Data.ByteString.Builder (toLazyByteString)
 import Data.ByteString.Char8 qualified as BC
 import Data.ByteString.Lazy qualified as BL
+import Data.Char (GeneralCategory(CurrencySymbol), generalCategory, isDigit)
+import Data.Either (partitionEithers)
 import Data.Foldable (for_)
 import Data.Map qualified as M
 import Data.Traversable (for)
@@ -44,6 +47,7 @@ import System.Entropy (getEntropy)
 import System.FilePath (takeFileName, (</>))
 import Text.Blaze (Markup)
 import Text.Hamlet (hamletFile)
+import Text.Read (readMaybe)
 import Yesod
 import Yesod.Default.Config
 import Yesod.Form.I18n.Chinese (chineseFormMessage)
@@ -418,10 +422,11 @@ getViewData = do
 
   -- Get the query specified by the q request parameter, or no query if this fails.
   -- A bare word in it finds the word in any field (find:), as a search box
-  -- is expected to; hledger's own terms (desc:, inacct:, date:...) are as written.
+  -- is expected to, and a number an amount; hledger's own terms (desc:,
+  -- inacct:, date:...) are as written.
   qparam <- fromMaybe "" <$> lookupGetParam "q"
   (q1, qopts, mqerr) <- do
-    case parseQuery today (searchQuery qparam) of
+    case searchQuery today qparam of
       Right (q0, qopts) -> return (q0, qopts, Nothing)
       Left err         -> return (Any, [], Just err)
   -- To this, add any depth limit from the initial startup query, preserving that.
@@ -485,11 +490,16 @@ reportMenu =
 -- | The search box's text as a query: a bare word finds the word in any
 -- visible field (payee, note, account, amount), as a search box is
 -- expected to, rather than in account names alone as hledger's bare
--- terms do; a term with one of hledger's prefixes, or not: before one,
--- is left as written.
-searchQuery :: Text -> Text
-searchQuery = T.unwords . map (quoteIfSpaced . term . T.pack) . words' . T.unpack
+-- terms do; a bare number finds an amount (see 'numberQuery'); a term
+-- with one of hledger's prefixes, or not: before one, is left as written.
+searchQuery :: Day -> Text -> Either String (Query, [QueryOpt])
+searchQuery today s = first (\q -> simplifyQuery $ And $ q : numberqs) <$> parseQuery today (T.unwords others)
   where
+    (others, numberqs) = partitionEithers
+      [ maybe (Left $ quoteIfSpaced $ term t) Right $ number t | t <- map T.pack $ words' $ T.unpack s ]
+    number t = case T.stripPrefix "not:" t of
+      Just t' -> Not <$> number t'
+      Nothing -> numberQuery t
     -- (the words come unquoted; a term with a space is quoted again whole)
     term t
       | "not:" `T.isPrefixOf` t = "not:" <> term (T.drop 4 t)
@@ -499,6 +509,38 @@ searchQuery = T.unwords . map (quoteIfSpaced . term . T.pack) . words' . T.unpac
     prefixed t = case T.breakOn ":" t of
       (p, rest) -> not (T.null rest) && p `elem` prefixes
     prefixes = ["acct", "amt", "code", "cur", "date", "date2", "depth", "desc", "expr", "find", "inacct", "inacctonly", "note", "payee", "real", "status", "tag", "type", "any", "all"]
+
+-- | The query for a number in the search box, if this is one: digits,
+-- perhaps with thousands commas, decimals, and a currency sign before or
+-- after. It finds the entries with a posting of that amount, whatever its
+-- sign and commodity: exactly that with decimals, and without them any
+-- cents too, or the digits in the description, the code or an account name.
+--
+-- Everything about postings is within any:, so that a report which looks at
+-- postings one by one takes the same entries, whole, as the journal does;
+-- and so that both bounds hold for the same posting.
+numberQuery :: Text -> Maybe Query
+numberQuery t = do
+  let (whole, rest) = T.span (\c -> isDigit c || c == ',') digits
+      decimals = T.drop 1 rest
+      isDigits d = not (T.null d) && T.all isDigit d
+  guard $ case T.splitOn "," whole of
+    d : ds -> isDigits d && all (\g -> isDigits g && T.length g == 3) ds
+    []     -> False
+  -- (a Decimal has no more places than that)
+  guard $ T.null rest || T.head rest == '.' && isDigits decimals && T.length decimals <= 255
+  n <- readMaybe $ T.unpack $ T.filter (/= ',') digits
+  let text = toRegexCI' digits   -- (digits and commas: nothing special in a regexp)
+  Just $ if T.null rest
+    then Or [AnyPosting [Amt AbsGtEq n, Amt AbsLt (n + 1)], Hledger.Desc text, Code text, AnyPosting [Acct text]]
+    else AnyPosting [Amt AbsEq n]
+  where
+    isCurrencySign c = generalCategory c == CurrencySymbol
+    digits = case T.uncons t of
+      Just (c, t') | isCurrencySign c -> t'
+      _ -> case T.unsnoc t of
+        Just (t', c) | isCurrencySign c -> t'
+        _ -> t
 
 -- | The page being shown, path and query, for the add form to carry and
 -- 'redirectBack' to return to once an entry is added. On the add page

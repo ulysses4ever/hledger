@@ -2182,6 +2182,104 @@ hledgerWebTest = do
       bodyContains "This is a showroom: nothing is saved."
       journalFileLacks jfile "ShowroomTyped"
 
+  -- A number in the search box is an amount. Each entry's description says
+  -- what it is there for; the accounts are named for the reports' sake.
+  numberj <- fmap (either error' id) . runExceptT . journalFinalise biopts "number.journal" "" =<<
+          readJournal'' (T.pack $ unlines $  -- PARTIAL: readJournal'' should not fail
+            ["commodity $1,000.00", "commodity 1000.00 EUR"] ++
+            concat
+              [ header : ["    " ++ p | p <- postings] ++ ["    assets:cash"]
+              | (header, postings) <-
+                  [ ("2025-01-01 Exact",          ["expenses:food     $74.00"])
+                  , ("2025-01-02 Cents",          ["expenses:food     $74.99"])
+                  , ("2025-01-03 Next",           ["expenses:fuel     $75.00"])
+                  , ("2025-01-04 Small",          ["expenses:fuel     $17.23"])
+                  , ("2025-01-05 Larger",         ["expenses:fuel     $117.23"])
+                  , ("2025-01-06 Thousands",      ["expenses:fuel     $4321.09"])
+                  , ("2025-01-07 Split",          ["expenses:gifts    $80.00", "expenses:games    $20.00"])
+                  , ("2025-01-08 Euros",          ["expenses:fuel     74.50 EUR"])
+                  , ("2025-01-09 Size 17,23",     ["expenses:fuel     $1.00"])
+                  , ("2026-01-01 Bus 74 ticket",  ["expenses:fuel     $5.00"])
+                  , ("2026-01-02 (1074) Coded",   ["expenses:fuel     $6.00"])
+                  , ("2026-01-03 Numbered",       ["expenses:room 74  $7.00"])
+                  , ("2026-01-04 Half",           ["expenses:fuel     $12.50"])
+                  , ("2026-01-05 Bignum",           ["expenses:fuel     $2026.00"]) ] ])
+  runTests "hledger-web search by amount" [] numberj $ do
+    let labels = ["Exact", "Cents", "Next", "Small", "Larger", "Thousands", "Split", "Euros", "Size 17,23"
+                 ,"Bus 74 ticket", "Coded", "Numbered", "Half", "Bignum"] :: [T.Text]
+        lastyear = take 9 labels
+        search route q = do
+          request $ do
+            setMethod "GET"
+            setUrl route
+            addGetParam "q" q
+          statusIs 200
+          withResponse $ \SResponse{simpleBody} -> return $ TL.toStrict $ TLE.decodeUtf8 simpleBody
+        found route q = do
+          body <- search route q
+          return [l | l <- labels, (">" <> l <> "<") `T.isInfixOf` body]
+        finds q expected = found JournalR q >>= \ls -> assertEq (T.unpack q) ls expected
+        near74 = ["Exact", "Cents", "Euros", "Bus 74 ticket", "Coded", "Numbered"]
+        but ls = filter (`notElem` ls) labels
+
+    yit "finds a whole number in one posting's amount, cents aside, or in a text" $ do
+      for_ ["74", "$74", "74$", "74€", "₽74"] $ \q -> finds q near74
+      finds "20" ["Split"]
+      finds "$100" ["Split"]
+      finds "4321" ["Thousands"]
+      finds "4,321" ["Thousands"]
+      finds "0" ["Coded"]
+
+    yit "finds a number with decimals as exactly that amount" $ do
+      finds "74.00" ["Exact"]
+      finds "74.99" ["Cents"]
+      finds "17.23" ["Small"]
+      finds "12.5" ["Half"]
+      finds "12.500" ["Half"]
+      for_ ["4321.09", "4,321.09", "$4,321.09", "4321.09€"] $ \q -> finds q ["Thousands"]
+      finds "74.01" []
+
+    yit "does not read a number as a date" $ do
+      finds "2026" ["Bignum"]
+      finds "2025" []
+      finds "date:2025" lastyear
+
+    yit "negates a number, and combines it with other terms" $ do
+      finds "not:74" $ but near74
+      finds "not:$74" $ but near74
+      finds "not:12.5" $ but ["Half"]
+      finds "bus 74" ["Bus 74 ticket"]
+      finds "74 food" ["Exact", "Cents"]
+      finds "74 date:2025" ["Exact", "Cents", "Euros"]
+      finds "74 not:74.99" $ filter (/= "Cents") near74
+      finds "80 20" ["Split"]
+
+    yit "leaves other terms as they were" $ do
+      finds "amt:74" ["Exact"]
+      finds "desc:74" ["Bus 74 ticket"]
+      finds "find:74.99" ["Cents"]
+      finds "::74.99" ["Cents"]
+      finds "17,23" ["Size 17,23"]
+      finds "1e3" []
+      finds "-74" ["Exact", "Cents", "Euros"]   -- (in the text of the other posting's amount)
+      finds "2026-01" $ drop 9 labels
+
+    yit "reads a number the same way in the register and the reports" $ do
+      ls <- found RegisterR "$74"
+      assertEq "the register" ls near74
+      ls2 <- found RegisterR "inacct:expenses:food 74.99"
+      assertEq "an account's register" ls2 ["Cents"]
+      for_ [BalanceR, IncomestatementR] $ \route -> do
+        _ <- search route "$74"
+        -- (the entries whole: both amounts of about 74 dollars, and the smaller ones)
+        htmlAnyContain "#main-content td" "148.99"
+        htmlAnyContain "#main-content td" "room 74"
+        htmlNoneContain "#main-content td" "gifts"
+        _ <- search route "74.99"
+        htmlAnyContain "#main-content td" "74.99"
+        htmlNoneContain "#main-content td" "room 74"
+        htmlNoneContain "#main-content td" "fuel"
+
   -- A receipt's photo, read by the --receipt-reader command. The one here
   -- keeps what it was asked, and answers what the test wrote for it.
   receiptj <- fmap (either error' id) . runExceptT . journalFinalise biopts "receipt.journal" "" =<<
