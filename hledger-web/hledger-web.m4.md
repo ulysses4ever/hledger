@@ -243,7 +243,8 @@ For each photo hledger-web runs the command, which gets one JSON document on its
   "today": "2026-01-31",
   "currencies": ["$", "EUR"],
   "categories": ["expenses:food:groceries", "expenses:transport"],
-  "payees": [{"name": "Corner Market", "category": "expenses:food:groceries", "account": "liabilities:card"}],
+  "payees": [{"name": "Corner Market", "category": "expenses:food:groceries",
+               "category_uses": 3, "uses": 3, "account": "liabilities:card"}],
   "accounts": [{"name": "liabilities:card", "last4": "4242"}] }
 ```
 
@@ -254,6 +255,9 @@ For each photo hledger-web runs the command, which gets one JSON document on its
 - `payees` are the journal's payees, the most used first, at most 300,
   each with the expense account and the asset or liability account it is most often entered with.
   A payee without one of these lacks that key.
+  `category_uses` is the number of the payee's transactions with that category,
+  and `uses` the number with any of the `categories`, so you can tell how settled the category is.
+  A payee without a category has neither number.
 - `accounts` are the asset and liability accounts with known card digits.
   These come from a `last4:` tag on the account's declaration.
   Separate several cards' digits with spaces, since a comma would end the tag's value:

@@ -2196,6 +2196,26 @@ hledgerWebTest = do
             ,"2026-12-09 Corner Market"
             ,"    expenses:food:groceries   $20"
             ,"    liabilities:card"])
+  -- payees with a more or less settled category
+  settledj <- fmap (either error' id) . runExceptT . journalFinalise biopts "settled.journal" "" =<<
+          readJournal'' (T.pack $ unlines $  -- PARTIAL: readJournal'' should not fail
+            ["account expenses:food"
+            ,"account expenses:gifts"
+            ,"account expenses:home"
+            ,"account expenses:old             ; archived:"
+            ,"account assets:cash"
+            ,"account assets:savings"] ++
+            concat
+              [ ("2026-12-01 " ++ payee) : ["    " ++ a ++ "   $1" | a <- accts] ++ ["    assets:cash"]
+              | (payee, accts) <-
+                  [ ("Always Food", ["expenses:food"]), ("Always Food", ["expenses:food"]), ("Always Food", ["expenses:food"])
+                  , ("Mostly Home", ["expenses:home"]), ("Mostly Home", ["expenses:food"]), ("Mostly Home", ["expenses:home"])
+                  , ("One Split", ["expenses:food", "expenses:home"])
+                  , ("Only Transfer", ["assets:savings"])
+                  -- more postings to food, more entries with home; and one entry with no category offered
+                  , ("Two Lines", ["expenses:food", "expenses:food", "expenses:food"])
+                  , ("Two Lines", ["expenses:home"]), ("Two Lines", ["expenses:home", "expenses:gifts"])
+                  , ("Two Lines", ["expenses:old"]) ] ])
   withTempConfigDir $ \dir -> do
     let reader = dir </> "reader"
         photo = dir </> "receipt.png"
@@ -2263,7 +2283,8 @@ hledgerWebTest = do
           , "currencies" .= ["$", "EUR" :: T.Text]
           , "categories" .= ["expenses:food:groceries" :: T.Text]
           , "payees" .=
-              [ object ["name" .= ("Corner Market" :: T.Text), "category" .= ("expenses:food:groceries" :: T.Text), "account" .= ("liabilities:card" :: T.Text)]
+              [ object ["name" .= ("Corner Market" :: T.Text), "category" .= ("expenses:food:groceries" :: T.Text)
+                       , "category_uses" .= (2 :: Int), "uses" .= (2 :: Int), "account" .= ("liabilities:card" :: T.Text)]
               , object ["name" .= ("Bookshop" :: T.Text), "account" .= ("assets:cash" :: T.Text)] ]
           , "accounts" .=
               [ object ["name" .= ("liabilities:card" :: T.Text), "last4" .= ("4242" :: T.Text)]
@@ -2352,6 +2373,26 @@ hledgerWebTest = do
         inflight <- liftIO $ readIORef busy
         liftIO $ writeIORef busy 0
         assertEq "the refused one is not counted" inflight 2
+
+    runTests "hledger-web receipt reader, payees" [("allow", "add"), ("receipt-reader", reader)] settledj $ do
+      yit "tells the reader how settled a payee's category is" $ do
+        _ <- checked []
+        mrequest <- liftIO $ decodeFileStrict (reader ++ ".request")
+        payees <- case mrequest of
+          Just (Object o) | Just (Array ps) <- KM.lookup "payees" o -> return $ toList ps
+          _ -> failing "the request has no payees"
+        let payee name fields = assertEq (T.unpack name)
+              [p | p@(Object o) <- payees, KM.lookup "name" o == Just (String name)]
+              [object $ ["name" .= name, "account" .= ("assets:cash" :: T.Text)] ++ fields]
+            settled category n uses =
+              ["category" .= (category :: T.Text), "category_uses" .= (n :: Int), "uses" .= (uses :: Int)]
+        payee "Always Food" $ settled "expenses:food" 3 3
+        payee "Mostly Home" $ settled "expenses:home" 2 3
+        payee "One Split" $ settled "expenses:food" 1 1
+        -- its entries are counted, not their postings
+        payee "Two Lines" $ settled "expenses:home" 2 3
+        -- a transfer, between two payable accounts
+        payee "Only Transfer" []
 
     let isOff = yit "offers no receipt button, and no receipt endpoint" $ do
           get JournalR

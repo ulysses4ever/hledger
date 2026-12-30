@@ -47,9 +47,10 @@ data ReceiptContext = ReceiptContext
   { rcToday      :: Day
   , rcCurrencies :: [Text]         -- ^ those the add form offers, its default first
   , rcCategories :: [AccountName]  -- ^ the expense accounts it offers
-  , rcPayees     :: [(Text, Maybe AccountName, Maybe AccountName)]
+  , rcPayees     :: [(Text, Maybe (AccountName, Int, Int), Maybe AccountName)]
       -- ^ the payees used most, each with the category and the payable
-      --   account it is most often entered with
+      --   account it is most often entered with; and with the category, how
+      --   many of its transactions have that one, and how many have any
   , rcCards      :: [(AccountName, [Text])]
       -- ^ the payable accounts declared with a last4: tag, a card's last four digits
   , rcPayable    :: [AccountName]  -- ^ the asset and liability accounts the form offers
@@ -61,8 +62,8 @@ receiptContext j today = ReceiptContext
   , rcCurrencies = [c | c <- [defcurrency], not (T.null c)] ++ delete defcurrency (currenciesToPick j)
   , rcCategories = categories
   , rcPayees = take 300
-      [ (payee, mostUsed cats, mostUsed accts)
-      | (payee, (_, cats, accts)) <- sortOn (\(_, (n, _, _)) -> negate n) $ M.toList payees ]
+      [ (payee, (\(c, n) -> (c, n, uses)) <$> mostUsed cats, fst <$> mostUsed accts)
+      | (payee, (_, uses, cats, accts)) <- sortOn (\(_, (n, _, _, _)) -> negate n) $ M.toList payees ]
   , rcCards = [(a, digits) | a <- payable, let digits = lastFours a, not (null digits)]
   , rcPayable = payable
   }
@@ -75,14 +76,16 @@ receiptContext j today = ReceiptContext
     hasType types a = case journalAccountType j a <|> accountNameInferType a of
       Just t -> any (t `isAccountSubtypeOf`) types
       Nothing -> False
-    -- each payee's transactions, and its postings to each category and payable account
-    payees = M.fromListWith (\(n, c, a) (n', c', a') -> (n + n', M.unionWith (+) c c', M.unionWith (+) a a'))
-      [ (payee, (1 :: Int, tally categorySet t, tally payableSet t))
-      | t <- jtxns j, let payee = transactionPayee t, not (T.null payee) ]
+    -- each payee's transactions, those with a category, those with each
+    -- category, and its postings to each payable account
+    payees = M.fromListWith (\(n, u, c, a) (n', u', c', a') -> (n + n', u + u', M.unionWith (+) c c', M.unionWith (+) a a'))
+      [ (payee, (1 :: Int, if M.null cats then 0 else 1, cats, tally payableSet t))
+      | t <- jtxns j, let payee = transactionPayee t, not (T.null payee)
+      , let cats = 1 <$ tally categorySet t ]
     categorySet = S.fromList categories
     payableSet = S.fromList payable
     tally accts t = M.fromListWith (+) [(paccount p, 1 :: Int) | p <- tpostings t, paccount p `S.member` accts]
-    mostUsed = fmap fst . listToMaybe . sortOn (negate . snd) . M.toList
+    mostUsed = listToMaybe . sortOn (negate . snd) . M.toList
     lastFours a =
       [ w | ("last4", v) <- M.findWithDefault [] a (jdeclaredaccounttags j)
       , w <- T.words (T.replace "," " " v), T.length w == 4, T.all isDigit w ]
@@ -96,8 +99,11 @@ receiptRequest ReceiptContext{rcToday, rcCurrencies, rcCategories, rcPayees, rcC
   , "currencies" .= rcCurrencies
   , "categories" .= rcCategories
   , "payees" .=
-      [ object $ ("name" .= payee) : catMaybes [("category" .=) <$> mcategory, ("account" .=) <$> maccount]
-      | (payee, mcategory, maccount) <- rcPayees ]
+      [ object $ ("name" .= payee) : category ++ catMaybes [("account" .=) <$> maccount]
+      | (payee, mcategory, maccount) <- rcPayees
+      , let category = case mcategory of
+              Just (c, n, uses) -> ["category" .= c, "category_uses" .= n, "uses" .= uses]
+              Nothing -> [] ]
   , "accounts" .= [object ["name" .= a, "last4" .= T.unwords digits] | (a, digits) <- rcCards]
   ]
 
