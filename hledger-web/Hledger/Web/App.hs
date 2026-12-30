@@ -37,6 +37,7 @@ import Data.Time.Calendar (Day)
 import Network.HTTP.Conduit (Manager)
 import Network.HTTP.Types (decodePath, encodePath, queryTextToQuery, queryToQueryText, status403)
 import Network.Wai (requestHeaders)
+import Network.Wai.Parse (lbsBackEnd)
 import System.Directory (XdgDirectory (..), createDirectoryIfMissing,
                          doesFileExist, getXdgDirectory)
 import System.Entropy (getEntropy)
@@ -81,6 +82,8 @@ data App = App
     , appTranslations :: M.Map Text Translations
         -- ^ the translation catalogs available to viewers, by language tag
         --   (built-in and from the user's config directory), loaded at startup.
+    , appReceiptBusy :: IORef Int
+        -- ^ how many receipt photos are being read now.
     }
 
 
@@ -135,6 +138,11 @@ instance Yesod App where
     createDirectoryIfMissing True hledgerdata
     let sessionexpirysecs = 120
     Just <$> defaultClientSessionBackend sessionexpirysecs (hledgerdata </> "hledger-web_client_session_key.aes")
+
+  -- Uploaded files stay in memory, whatever their size (Yesod would write
+  -- the larger ones to temporary files): a receipt's photo should not be
+  -- left on disk. They are no larger than maximumContentLength, 2 MB.
+  fileUpload _ _ = FileUploadMemory lbsBackEnd
 
   -- defaultLayout :: WidgetFor site () -> HandlerFor site Html
   defaultLayout widget = do

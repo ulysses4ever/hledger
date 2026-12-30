@@ -22,7 +22,7 @@ import Safe (lastMay)
 import Hledger.Cli hiding (packageversion, progname, prognameandversion)
 import Hledger.Web.Settings (defhost, defport, defbaseurl)
 import Data.Text qualified as T
-import Data.Char (toLower)
+import Data.Char (isSpace, toLower)
 import Data.List (intercalate, isPrefixOf)
 import Data.Either (fromRight)
 
@@ -119,6 +119,11 @@ webflags =
       ("show the web UI in this language (" ++ intercalate ", " (map T.unpack builtinLanguageCodes) ++ ");"
       ++ " or with auto, use each viewer's browser language if available, otherwise the server's."
       ++ " (Default: the browser's language if available, otherwise en.)")
+  , flagReq
+      ["receipt-reader"]
+      (\s opts -> Right $ setopt "receipt-reader" s opts)
+      "CMD"
+      "a command, and its arguments separated by spaces, that reads a receipt photo to fill the add form"
   -- XXX #2139
   -- , flagReq
   --     ["file-url"]
@@ -173,6 +178,7 @@ data WebOpts = WebOpts
   , css_                :: !(Maybe FilePath)
   , alltime_            :: !Bool
   , showroom_           :: !Bool    -- ^ show everything, save nothing
+  , receipt_reader_     :: !(Maybe String)  -- ^ see 'receiptReaderOn'
   } deriving (Show)
 
 defwebopts :: WebOpts
@@ -189,6 +195,7 @@ defwebopts = WebOpts
   , css_                = Nothing
   , alltime_            = False
   , showroom_           = False
+  , receipt_reader_     = Nothing
   }
 
 instance Default WebOpts where def = defwebopts
@@ -236,9 +243,19 @@ rawOptsToWebOpts rawopts =
       , css_ = css
       , alltime_ = boolopt "all-time" rawopts
       , showroom_ = boolopt "showroom" rawopts
+      , receipt_reader_ = maybestringopt "receipt-reader" rawopts
       }
   where
     stripTrailingSlash = reverse . dropWhile (== '/') . reverse -- yesod don't like it
+
+-- | The command that reads receipt photos, if there is one to offer: a
+-- showroom has none, whatever it was started with, and a blank one is none.
+receiptReaderOn :: WebOpts -> Maybe String
+receiptReaderOn opts
+  | showroom_ opts = Nothing
+  | otherwise = case receipt_reader_ opts of
+      Just cmd | not (all isSpace cmd) -> Just cmd
+      _ -> Nothing
 
 servermodeopt :: RawOpts -> ServerMode
 servermodeopt =

@@ -10,6 +10,9 @@ module Hledger.Web.Widget.AddForm
   , addFormIn
   , addFormForRule
   , addModal
+  , accountsToPostTo
+  , currenciesToPick
+  , defaultCurrency
   , transactionCollapseNewlines
   ) where
 
@@ -58,6 +61,27 @@ transactionCollapseNewlines t = t
     -- Account names are also normalised to single spaces, since two spaces
     -- would end the account name when the entry is read back.
     collapseacct p = p{paccount = T.unwords . T.words $ paccount p}
+
+-- | The accounts to post to: those with nothing under them, and those
+-- the books post to themselves. An account that only has accounts
+-- under it is a group, not a place money sits, declared or not, and a
+-- posting to one was a slip (A › checking, for A › checking › chase).
+-- Nor an archived account, except these ones.
+accountsToPostTo :: Journal -> [AccountName] -> [AccountName]
+accountsToPostTo j wanted =
+  [a | a <- allNames, a `elem` used || not (any ((a <> ":") `T.isPrefixOf`) allNames), a `S.notMember` archived || a `elem` wanted]
+  where
+    allNames = journalAccountNamesDeclaredOrImplied j
+    used = journalAccountNamesUsed j
+    archived = archivedAccounts j
+
+-- | The currencies to pick from beside an amount: the journal's.
+currenciesToPick :: Journal -> [Text]
+currenciesToPick = filter (not . T.null) . S.toList . journalCommodities
+
+-- | The one of them picked at first: dollars, else the first.
+defaultCurrency :: [Text] -> Text
+defaultCurrency cs = if "$" `elem` cs then "$" else fromMaybe "" (listToMaybe cs)
 
 -- | The add form in its dialog, on the journal and register pages; the
 -- register's account, when given, starts the entry (see 'addFormIn').
@@ -121,8 +145,8 @@ addForm' forRule macct j today mtxn extra = do
       _ -> ""
     isRevenue a = accountType a == Just Revenue
     -- the currencies to pick from beside an amount: the journal's, dollars first
-    commodities = filter (not . T.null) $ S.toList $ journalCommodities j
-    defaultCommodity = if "$" `elem` commodities then "$" else fromMaybe "" (listToMaybe commodities)
+    commodities = currenciesToPick j
+    defaultCommodity = defaultCurrency commodities
     pickedCommodity c = if T.null c then defaultCommodity else c
     statusOptions = [(tr trs "Unmarked", Unmarked), (tr trs "Pending", Pending), (tr trs "Cleared", Cleared)]
     -- the payees the field offers as it is typed into: the ten used most, then all of them
@@ -169,16 +193,9 @@ addForm' forRule macct j today mtxn extra = do
     withinLabel k a = case drop (length (accountNameComponents k)) (accountNameComponents a) of
       [] -> categoryLabel k
       rest -> T.intercalate " \8250 " rest
-    -- The accounts to post to: those with nothing under them, and those
-    -- the books post to themselves. An account that only has accounts
-    -- under it is a group, not a place money sits, declared or not, and a
-    -- posting to one was a slip (A › checking, for A › checking › chase).
-    allNames = journalAccountNamesDeclaredOrImplied j
-    used = journalAccountNamesUsed j
-    names = [a | a <- allNames, a `elem` used || not (any ((a <> ":") `T.isPrefixOf`) allNames), a `S.notMember` archived || a `elem` wanted]
-    -- Nor an archived account, except one the entry being edited is on, or
-    -- the one whose page the form is opened from.
-    archived = archivedAccounts j
+    -- The accounts to post to; of the archived ones, only those the entry
+    -- being edited is on, or the one whose page the form is opened from.
+    names = accountsToPostTo j wanted
     wanted = maybe [] (map paccount . tpostings) mtxn ++ maybe [] pure macct
     -- A category's accounts are those under it; one with none is itself
     -- the account. One with both, posted to itself and with subcategories

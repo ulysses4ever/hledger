@@ -33,6 +33,7 @@ import Hledger.Web.Handler.JournalR
 import Hledger.Web.Handler.RegisterR
 import Hledger.Web.Handler.BalanceR
 import Hledger.Web.Handler.BreakdownR
+import Hledger.Web.Handler.ReceiptR
 import Hledger.Web.Handler.RecurringR
 import Hledger.Web.Handler.StatementsR
 import Hledger.Web.Import
@@ -80,6 +81,7 @@ makeAppWith j' aconf wopts = do
   m    <- newManager defaultManagerSettings
   jref <- newIORef j'
   trs  <- loadAllTranslations
+  busy <- newIORef 0
   return App{
       settings    = aconf
     , getStatic   = s
@@ -87,4 +89,5 @@ makeAppWith j' aconf wopts = do
     , appOpts     = wopts
     , appJournal  = jref
     , appTranslations = trs
+    , appReceiptBusy = busy
     }

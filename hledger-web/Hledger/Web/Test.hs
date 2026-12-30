@@ -42,10 +42,14 @@ module Hledger.Web.Test (
 ) where
 
 import Control.Exception (bracket, bracket_)
-import Data.Aeson (encode)
+import Data.Aeson (decode, decodeFileStrict, encode)
+import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString qualified as BS
+import Data.ByteString.Base64 qualified as B64
+import Data.ByteString.Lazy qualified as BL
 import Data.String (fromString)
 import Data.Function ((&))
+import Data.IORef (readIORef, writeIORef)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Text.IO qualified as TIO
@@ -53,7 +57,7 @@ import Data.Text.Lazy qualified as TL
 import Data.Text.Lazy.Encoding qualified as TLE
 import Network.HTTP.Types (HeaderName)
 import Network.Wai.Test (SResponse(..))
-import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive)
+import System.Directory (createDirectoryIfMissing, getPermissions, getTemporaryDirectory, removeDirectoryRecursive, setOwnerExecutable, setPermissions)
 import System.Entropy (getEntropy)
 import System.Environment (lookupEnv, setEnv, unsetEnv)
 import System.FilePath ((</>))
@@ -65,6 +69,7 @@ import Yesod.Test
 
 import Hledger.Web.Application ( makeAppWith )
 import Hledger.Web.Paging (pageNumbers)
+import Hledger.Web.Receipt (runReceiptReader)
 import Hledger.Web.WebOptions  -- ( WebOpts(..), defwebopts, prognameandversion )
 import Hledger.Web.Import hiding (get, j)
 import Hledger.Web.Widget.Common (accountQuery, touchingAccountQuery, transactionFragment)
@@ -177,6 +182,27 @@ withTempConfigDir act = do
   bracket_ (createDirectoryIfMissing True dir >> setEnv "XDG_CONFIG_HOME" dir)
            (unsetEnv "XDG_CONFIG_HOME" >> removeDirectoryRecursive dir)
            (act dir)
+
+-- | Write an executable shell script.
+writeScript :: FilePath -> [T.Text] -> IO ()
+writeScript f ls = do
+  TIO.writeFile f $ T.unlines $ "#!/bin/sh" : ls
+  getPermissions f >>= setPermissions f . setOwnerExecutable True
+
+-- | Post a file as a receipt's photo, with the token of the journal page's form.
+postPhoto :: FilePath -> T.Text -> YesodExample App ()
+postPhoto f mediatype = do
+  get JournalR
+  request $ do
+    setMethod "POST"
+    setUrl ReceiptR
+    addToken
+    addFile "photo" f mediatype
+
+-- | The current response's body, as JSON.
+jsonBody :: YesodExample App Value
+jsonBody = withResponse $ \SResponse{simpleBody} ->
+  maybe (failing "the response is not JSON") return $ decode simpleBody
 
 -- | Fail the current test with a message. (yesod-test's own version of this
 -- is not exported.)
@@ -2150,6 +2176,194 @@ hledgerWebTest = do
       _ <- followRedirect
       bodyContains "This is a showroom: nothing is saved."
       journalFileLacks jfile "ShowroomTyped"
+
+  -- A receipt's photo, read by the --receipt-reader command. The one here
+  -- keeps what it was asked, and answers what the test wrote for it.
+  receiptj <- fmap (either error' id) . runExceptT . journalFinalise biopts "receipt.journal" "" =<<
+          readJournal'' (T.pack $ unlines  -- PARTIAL: readJournal'' should not fail
+            ["account expenses:food:groceries"
+            ,"account expenses:old             ; archived:"
+            ,"account assets:cash"
+            ,"account assets:savings           ; last4: none"
+            ,"account liabilities:card         ; last4: 4242"
+            ,"account liabilities:other card   ; last4: 1234 12345 0987"
+            ,"2026-12-01 Bookshop"
+            ,"    expenses:old              10 EUR"
+            ,"    assets:cash"
+            ,"2026-12-02 Corner Market | milk"
+            ,"    expenses:food:groceries   $10"
+            ,"    liabilities:card"
+            ,"2026-12-09 Corner Market"
+            ,"    expenses:food:groceries   $20"
+            ,"    liabilities:card"])
+  withTempConfigDir $ \dir -> do
+    let reader = dir </> "reader"
+        photo = dir </> "receipt.png"
+        png = B64.decodeLenient "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        readerAnswers :: Int -> T.Text -> YesodExample App ()
+        readerAnswers code response = liftIO $ do
+          TIO.writeFile (reader ++ ".response") response
+          writeFile (reader ++ ".exit") (show code)
+        -- what is left of a reading with these fields
+        checked fields = do
+          readerAnswers 0 $ TL.toStrict $ TLE.decodeUtf8 $ encode $ object fields
+          postPhoto photo "image/png"
+          statusIs 200
+          jsonBody
+        errorIs status msg = do
+          statusIs status
+          body <- jsonBody
+          assertEq "the error" body $ object ["error" .= (msg :: T.Text)]
+    BS.writeFile photo png
+    writeScript reader ["cat > \"$0.request\"; cat \"$0.response\"; exit \"$(cat \"$0.exit\" 2>/dev/null || echo 0)\""]
+
+    runTests "hledger-web receipt reader" [("allow", "add"), ("receipt-reader", reader)] receiptj $ do
+
+      yit "answers the reading, keeping only valid fields" $ do
+        let whole =
+              [ "amount" .= ("37.36" :: T.Text), "date" .= ("2026-12-29" :: T.Text), "payee" .= ("Corner Market" :: T.Text)
+              , "category" .= ("expenses:food:groceries" :: T.Text), "account" .= ("liabilities:card" :: T.Text)
+              , "note" .= ("milk, eggs" :: T.Text) ]
+            keeps what fields kept = checked fields >>= \v -> assertEq what v (object kept)
+            text k v = k .= (v :: T.Text)
+        keeps "a valid reading" whole whole
+        keeps "nothing valid"
+          [ text "amount" "abc", text "date" "12/29/2026", text "category" "expenses:nope"
+          , text "account" "expenses:food:groceries", text "payee" (T.replicate 81 "x"), text "note" "milk\neggs" ] []
+        keeps "a payee of 80 characters" [text "payee" (T.replicate 80 "x")] [text "payee" (T.replicate 80 "x")]
+        keeps "nothing read" [text k "" | k <- ["amount", "currency", "date", "payee", "category", "account", "note"]] []
+        keeps "archived, or not known here" [text "category" "expenses:old", text "total" "5"] []
+        keeps "not strings" ["amount" .= (5 :: Int), "payee" .= object [text "name" "Corner Market"]] []
+        for_ ["0", "0.00", "-5", "1.234", "1,234.00", "5.", ".5", "$5", " 5", "1234567890123"] $ \a ->
+          keeps ("the amount " ++ T.unpack a) [text "amount" a] []
+        keeps "an amount of 12 characters" [text "amount" "123456789.12"] [text "amount" "123456789.12"]
+        for_ ["\t", "\0", "\ESC", "\x2028"] $ \c ->
+          keeps ("text with " ++ show c) [text "payee" ("Corner" <> c <> "Market"), text "note" ("milk" <> c)] []
+        for_ ["2026-02-30", "2026-2-3", "2026-12-29 "] $ \a ->
+          keeps ("the date " ++ T.unpack a) [text "date" a] []
+        keeps "a currency of the books" [text "amount" "5", text "currency" "EUR"] [text "amount" "5", text "currency" "EUR"]
+        keeps "an unsure currency" [text "amount" "5", text "currency" ""] [text "amount" "5"]
+        keeps "a currency not in the books" [text "amount" "5", text "currency" "XYZ", text "payee" "Corner Market"] [text "payee" "Corner Market"]
+
+      yit "tells the reader what the books know" $ do
+        _ <- checked []
+        mrequest <- liftIO $ decodeFileStrict (reader ++ ".request")
+        day <- liftIO getCurrentDay
+        assertEq "the request" mrequest $ Just $ object
+          [ "today" .= show day
+          , "media_type" .= ("image/png" :: T.Text)
+          , "image" .= TE.decodeUtf8 (B64.encode png)
+          , "currencies" .= ["$", "EUR" :: T.Text]
+          , "categories" .= ["expenses:food:groceries" :: T.Text]
+          , "payees" .=
+              [ object ["name" .= ("Corner Market" :: T.Text), "category" .= ("expenses:food:groceries" :: T.Text), "account" .= ("liabilities:card" :: T.Text)]
+              , object ["name" .= ("Bookshop" :: T.Text), "account" .= ("assets:cash" :: T.Text)] ]
+          , "accounts" .=
+              [ object ["name" .= ("liabilities:card" :: T.Text), "last4" .= ("4242" :: T.Text)]
+              , object ["name" .= ("liabilities:other card" :: T.Text), "last4" .= ("1234 0987" :: T.Text)] ]
+          ]
+
+      yit "sends the reader a larger photo whole" $ do
+        let large = dir </> "large.png"
+            bytes = png <> BS.pack (take 120000 $ cycle [0 .. 255])
+        liftIO $ BS.writeFile large bytes
+        readerAnswers 0 "{}"
+        postPhoto large "image/png"
+        statusIs 200
+        mrequest <- liftIO $ decodeFileStrict (reader ++ ".request")
+        case mrequest of
+          Just (Object o) | Just (String image) <- KM.lookup "image" o ->
+            assertEq "the photo's bytes" (B64.decode (TE.encodeUtf8 image) == Right bytes) True
+          _ -> failing "the request has no image"
+
+      yit "says so when the reader fails" $ do
+        readerAnswers 1 "{}"
+        postPhoto photo "image/png"
+        errorIs 502 "unreadable"
+        for_ ["not json", "", "[]"] $ \response -> do
+          readerAnswers 0 response
+          postPhoto photo "image/png"
+          errorIs 502 "unreadable"
+        -- an answer over 64 kB, though it is valid
+        _ <- checked ["note" .= T.replicate 60000 "x"]
+        readerAnswers 0 $ "{\"note\":\"" <> T.replicate 70000 "x" <> "\"}"
+        postPhoto photo "image/png"
+        errorIs 502 "unreadable"
+        endless <- liftIO $ runReceiptReader "yes" 10 "{}"
+        assertEq "an endless answer" endless (Left "its answer is over 64 kB")
+        busy <- getTestYesod >>= liftIO . readIORef . appReceiptBusy
+        assertEq "the readings in flight afterwards" busy 0
+
+      yit "stops a reader that hangs" $ do
+        -- one that says nothing, and one that closes its output and stays;
+        -- the shell's child outlives it, holding the pipe of an input larger
+        -- than a pipe takes, in small chunks
+        let input = BL.fromChunks $ replicate 500 $ BS.replicate 4096 120
+        for_ ["sleep 5", "exec >&-; sleep 5"] $ \script -> do
+          let hanging = dir </> "hanging"
+          (result, seconds) <- liftIO $ do
+            writeScript hanging [script]
+            start <- getCurrentTime
+            result <- runReceiptReader hanging 1 input
+            end <- getCurrentTime
+            return (result, diffUTCTime end start)
+          assertEq "it failed" (isLeft result) True
+          assertEq "in under 3 seconds" (seconds < 3) True
+
+      yit "runs a command with arguments, whether or not it reads what it is sent" $ do
+        let large = TLE.encodeUtf8 $ TL.replicate 1000000 "x"
+        echoed <- liftIO $ runReceiptReader "cat -" 10 "{}"
+        assertEq "the input comes back" echoed (Right "{}")
+        counted <- liftIO $ runReceiptReader "wc -c" 10 large
+        assertEq "a large input arrives whole" counted (Right "1000000\n")
+        ignored <- liftIO $ runReceiptReader "echo {}" 10 large
+        assertEq "an input left unread" ignored (Right "{}\n")
+        missing <- liftIO $ runReceiptReader (dir </> "nonesuch") 10 "{}"
+        assertEq "no such command" (isLeft missing) True
+
+      yit "refuses a post without the token, without a photo, or with another kind of file" $ do
+        get JournalR
+        request $ do
+          setMethod "POST"
+          setUrl ReceiptR
+          addFile "photo" photo "image/png"
+        errorIs 403 "invalid token"
+        postPhoto photo "text/plain"
+        errorIs 415 "not a JPEG, PNG or WebP image"
+        get JournalR
+        request $ do
+          setMethod "POST"
+          setUrl ReceiptR
+          addToken
+        errorIs 400 "no photo"
+
+      yit "refuses a third reading while two are in flight" $ do
+        busy <- appReceiptBusy <$> getTestYesod
+        liftIO $ writeIORef busy 2
+        postPhoto photo "image/png"
+        errorIs 503 "busy"
+        inflight <- liftIO $ readIORef busy
+        liftIO $ writeIORef busy 0
+        assertEq "the refused one is not counted" inflight 2
+
+    let isOff = yit "offers no receipt button, and no receipt endpoint" $ do
+          get JournalR
+          statusIs 200
+          bodyNotContains "id=\"receipt-button\""
+          postPhoto photo "image/png"
+          errorIs 404 "no receipt reader"
+    runTests "hledger-web without a receipt reader" [("allow", "add")] receiptj isOff
+    runTests "hledger-web with an empty --receipt-reader" [("allow", "add"), ("receipt-reader", "")] receiptj isOff
+    runTests "hledger-web with a blank --receipt-reader" [("allow", "add"), ("receipt-reader", "  ")] receiptj isOff
+    runTests "hledger-web showroom with a receipt reader" [("allow", "add"), ("receipt-reader", reader), ("showroom", "")] receiptj isOff
+
+    runTests "hledger-web receipt reader, view only" [("allow", "view"), ("receipt-reader", reader)] receiptj $ do
+      yit "refuses who may not add" $ do
+        request $ do
+          setMethod "POST"
+          setUrl ReceiptR
+          addFile "photo" photo "image/png"
+        errorIs 403 "not allowed to add"
 
   -- Paging (#586): the journal and register pages show the newest pageSize
   -- transactions and link to the older pages, so that a page stays small
