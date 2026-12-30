@@ -79,6 +79,26 @@ test.describe('add form', () => {
     await expect(page.locator('#addform input[name=amount]').nth(1)).toBeHidden();
   });
 
+  test('a transfer\'s account groups go from the first list when another kind is picked', async ({ page }) => {
+    await page.goto('/journal');
+    await openAddForm(page);
+    const list = page.locator('#addform select[name=account]').nth(0);
+    const groups = () => list.evaluate(s => [...s.querySelectorAll('optgroup')].map(g => g.label));
+    const kind = k => page.locator(`#addform .kind-option[data-kind=${k}]`).click();
+    await kind('transfer');
+    expect(await groups()).toEqual(['Assets', 'Equity']);
+    await kind('transfer');   // (again: each is still there once)
+    expect(await groups()).toEqual(['Assets', 'Equity']);
+    await kind('expenses');
+    expect(await groups()).toEqual([]);
+    await page.locator('#addform .category-select').selectOption('expenses:transport');
+    await expect(list.locator('option')).toHaveText(['Subcategory', 'transit']);
+    await kind('transfer');
+    await list.selectOption('assets:bank:checking');
+    expect(await groups()).toEqual(['Assets', 'Equity']);
+    expect(pageErrors).toEqual([]);
+  });
+
   test('the button under the rows adds a posting row, and the previous last row gets its amount', async ({ page }) => {
     await page.goto('/journal');
     await openAddForm(page);

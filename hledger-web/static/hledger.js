@@ -436,6 +436,11 @@ function addformCategoryInit() {
   category.value = chosen && chosen.dataset.category ? chosen.dataset.category : '';
   addformSetCategory(category.value, chosen ? chosen.value : '');
 }
+// Empty a list but for its placeholder: its options, and the groups a
+// transfer's list has them in (which removing the options would leave).
+function addformEmptyList(sel) {
+  while (sel.children.length > 1) { sel.removeChild(sel.lastElementChild); }
+}
 function addformSetCategory(key, keep) {
   var category = document.querySelector('#addform .category-select');
   var account = document.querySelector('#addform select[name=account][data-row="1"]');
@@ -450,7 +455,7 @@ function addformSetCategory(key, keep) {
   var placeholder = account.options[0];
   // nothing to pick from until a category is picked
   var options = addformAccountOptions[0].filter(function(o) { return key && o.dataset.category === key; });
-  while (account.options.length > 1) { account.remove(1); }
+  addformEmptyList(account);
   options.forEach(function(o) { account.add(o); });
   if (keep && options.some(function(o) { return o.value === keep; })) { account.value = keep; }
   else if (key && options.length === 1) { account.value = options[0].value; }
@@ -539,7 +544,7 @@ function addformSetKind(kind, categoryKey) {
     var account = document.querySelector('#addform select[name=account][data-row="1"]');
     var keep = account.value;
     var group = addformCategoryGroups.find(function(g) { return g.kind === 'transfer'; });
-    while (account.options.length > 1) { account.remove(1); }
+    addformEmptyList(account);
     (group ? group.options : []).forEach(function(c) {
       var og = document.createElement('optgroup');
       og.label = c.textContent;
