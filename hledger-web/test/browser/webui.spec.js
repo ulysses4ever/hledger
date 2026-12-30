@@ -99,6 +99,41 @@ test.describe('add form', () => {
     expect(pageErrors).toEqual([]);
   });
 
+  // The form comes back as the kind it was sent as, the account paid from in its row.
+  const expectBack = async (page, kind) => {
+    await expect(page).toHaveURL(/\/add/);
+    await expect(page.locator('#addform .error-block').first()).toBeVisible();
+    await expect(page.locator(`#addform .kind-option[data-kind=${kind}]`)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#addform select[name=account]')).toHaveCount(2);
+    await expect(page.locator('#addform select[name=account]').nth(0)).toHaveValue('');
+    await expect(page.locator('#addform select[name=account]').nth(1)).toHaveValue('assets:bank:checking');
+    expect(pageErrors).toEqual([]);
+  };
+
+  test('a rejected form without an amount or a category comes back as it was', async ({ page }) => {
+    for (const kind of ['expenses', 'income', 'transfer']) {
+      await page.goto('/journal');
+      await openAddForm(page);
+      await page.locator(`#addform .kind-option[data-kind=${kind}]`).click();
+      // the browser's choice for next time is not what this form was sent as
+      await page.context().clearCookies({ name: 'addkind' });
+      await page.locator('#addform input[name=date]').fill('nonsense');
+      await page.locator('#addform button[type=submit]').click();
+      await expectBack(page, kind);
+      await expect(page.locator('#addform input[name=date]')).toHaveValue('nonsense');
+    }
+  });
+
+  test('a form saved with nothing entered is rejected, and saves nothing', async ({ page }) => {
+    const before = fs.readFileSync(process.env.BROWSER_JOURNAL, 'utf8');
+    await page.goto('/journal');
+    await openAddForm(page);
+    await page.locator('#addform button[type=submit]').click();
+    await expectBack(page, 'expenses');
+    await expect(page.locator('#addform .error-block')).toHaveText(['Missing amount', 'Missing account']);
+    expect(fs.readFileSync(process.env.BROWSER_JOURNAL, 'utf8')).toBe(before);
+  });
+
   test('the button under the rows adds a posting row, and the previous last row gets its amount', async ({ page }) => {
     await page.goto('/journal');
     await openAddForm(page);

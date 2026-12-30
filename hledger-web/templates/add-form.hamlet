@@ -10,6 +10,8 @@ $# the amount, the date, the category and the account, the payee, the note.
 $# What the entry is - an expense, income, or a transfer between accounts -
 $# narrows the category list to that kind (hledger.js); the choice is kept
 $# in a cookie. On a transfer the rows are the accounts paid to and from.
+$# The kind is sent too, for a form that is rejected to come back as it was.
+<input type=hidden name=kind>
 <div .row .kind-row>
   <div .col-xs-12>
     <div .btn-group .kind-select role=group aria-label=_{HMsg "Kind of entry"}

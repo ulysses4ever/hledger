@@ -1773,3 +1773,8 @@ msgstr ""
 #: hledger-web/Hledger/Web/Widget/AddForm.hs
 msgid "Too many receipts are being read. Try again in a moment."
 msgstr ""
+
+#. hledger-web: a receipt's photo did not fill the add form.
+#: hledger-web/Hledger/Web/Widget/AddForm.hs
+msgid "The receipt reader is not working right now."
+msgstr ""

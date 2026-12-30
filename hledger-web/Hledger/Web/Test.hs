@@ -2241,6 +2241,10 @@ hledgerWebTest = do
           keeps ("text with " ++ show c) [text "payee" ("Corner" <> c <> "Market"), text "note" ("milk" <> c)] []
         for_ ["2026-02-30", "2026-2-3", "2026-12-29 "] $ \a ->
           keeps ("the date " ++ T.unpack a) [text "date" a] []
+        today <- liftIO getCurrentDay
+        let dayFromNow n = text "date" $ T.pack $ show $ addDays n today
+        keeps "tomorrow, as it may be where the person is" [dayFromNow 1] [dayFromNow 1]
+        keeps "a later date" [dayFromNow 2, text "payee" "Corner Market"] [text "payee" "Corner Market"]
         keeps "a currency of the books" [text "amount" "5", text "currency" "EUR"] [text "amount" "5", text "currency" "EUR"]
         -- an amount in no currency named is in the default one, and the answer says so
         for_ [[], [text "currency" ""], ["currency" .= Null]] $ \c ->

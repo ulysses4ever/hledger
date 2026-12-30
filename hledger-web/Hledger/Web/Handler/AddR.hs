@@ -48,16 +48,19 @@ postAddR = do
       setDoneMessageI (HMsg "Transaction added.")
       -- back to the page the form was opened from
       redirectBack
-    FormMissing -> showForm False view enctype
+    FormMissing -> showForm Nothing view enctype
     FormFailure errs -> do
       -- Escape each error, then join the lines with <br>. An unbalanced
       -- transaction's error embeds an excerpt of the submitted entry (account
       -- names, amounts), so it must be escaped; only the <br> we insert is
       -- raw. (Cf EditR, which uses toHtml.)
       mapM_ (setMessage . mconcat . intersperse (preEscapedToHtml ("<br>" :: T.Text)) . map toHtml . T.lines) errs
-      showForm True view enctype
+      kind <- lookupPostParam "kind"
+      showForm (Just $ fromMaybe "" kind) view enctype
   where
-    -- after a rejected Save, the form shows what was entered (hledger.js reads data-rejected)
+    -- after a rejected Save, the form shows what was entered, as the kind of
+    -- entry it was sent as (hledger.js reads data-rejected)
+    showForm :: Maybe T.Text -> Widget -> Enctype -> Handler ()
     showForm rejected view enctype = do
       back <- currentPage
       sendResponse =<< defaultLayout [whamlet|
@@ -65,7 +68,7 @@ postAddR = do
           <h2>Add transaction
           ^{receiptButton}
         <div .row.add-page>
-          <form#addform.form.col-xs-12.col-sm-11 method=post enctype=#{enctype} :rejected:data-rejected>
+          <form#addform.form.col-xs-12.col-sm-11 method=post enctype=#{enctype} :isJust rejected:data-rejected=#{fromMaybe "" rejected}>
             <input type=hidden name=back value=#{back}>
             ^{view}
       |]

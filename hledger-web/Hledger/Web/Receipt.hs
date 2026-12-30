@@ -28,12 +28,12 @@ import Data.ByteString.Lazy qualified as BL
 import Data.Char (isControl, isDigit)
 import Data.List (delete, sortOn)
 import Data.Map.Strict qualified as M
-import Data.Maybe (catMaybes, fromMaybe, isJust, listToMaybe)
+import Data.Maybe (catMaybes, fromMaybe, listToMaybe)
 import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
-import Data.Time (Day, defaultTimeLocale, parseTimeM)
+import Data.Time (Day, addDays, defaultTimeLocale, parseTimeM)
 import System.Exit (ExitCode(..))
 import System.IO (BufferMode(..), hClose, hSetBuffering)
 import System.Process (CreateProcess(..), StdStream(..), proc, waitForProcess, withCreateProcess)
@@ -107,7 +107,7 @@ receiptRequest ReceiptContext{rcToday, rcCurrencies, rcCategories, rcPayees, rcC
 -- and names that are not the books'. An amount always comes with its
 -- currency, if the books have any: the default one, unless the reader said.
 checkReading :: ReceiptContext -> Value -> Object
-checkReading ReceiptContext{rcCurrencies, rcCategories, rcPayable} reading
+checkReading ReceiptContext{rcToday, rcCurrencies, rcCategories, rcPayable} reading
   | "amount" `KM.member` valids, not ("currency" `KM.member` valids), defcurrency : _ <- rcCurrencies
   = KM.insert "currency" (String defcurrency) valids
   | otherwise = valids
@@ -119,7 +119,7 @@ checkReading ReceiptContext{rcCurrencies, rcCategories, rcPayable} reading
     fields =
       [ ("amount", \v -> isAmount v && currencyKnown)
       , ("currency", (`elem` rcCurrencies))
-      , ("date", isIsoDate)
+      , ("date", isPastDate)
       , ("payee", isShortLine)
       , ("category", (`elem` rcCategories))
       , ("account", (`elem` rcPayable))
@@ -138,8 +138,9 @@ checkReading ReceiptContext{rcCurrencies, rcCategories, rcPayable} reading
         (whole, rest) = T.breakOn "." v
         decimals = T.drop 1 rest
     isDigits t = not (T.null t) && T.all isDigit t
-    -- (the parser alone would take some other spellings)
-    isIsoDate v = T.length v == 10 && isJust (parseTimeM False defaultTimeLocale "%Y-%m-%d" (T.unpack v) :: Maybe Day)
+    -- an ISO date (the parser alone would take some other spellings), not
+    -- later than tomorrow, which it may be already where the person is
+    isPastDate v = T.length v == 10 && maybe False (<= addDays 1 rcToday) (parseTimeM False defaultTimeLocale "%Y-%m-%d" (T.unpack v))
     isShortLine v = not (T.null (T.strip v)) && T.length v <= 80 && not (T.any (\c -> isControl c || c `elem` ['\x2028', '\x2029']) v)
 
 -- | Run the reader command, its arguments separated by spaces (there is no

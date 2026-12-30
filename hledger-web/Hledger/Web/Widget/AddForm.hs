@@ -114,6 +114,7 @@ receiptButton = do
 $if isJust (receiptReaderOn opts)
   <button type=button #receipt-button .receipt-button data-url=@{ReceiptR}
       data-failed=_{HMsg "The receipt could not be read."}
+      data-down=_{HMsg "The receipt reader is not working right now."}
       data-busy=_{HMsg "Too many receipts are being read. Try again in a moment."}
       title=_{HMsg "Scan a receipt"} aria-label=_{HMsg "Scan a receipt"}>
     <span .glyphicon .glyphicon-camera aria-hidden="true">
@@ -366,8 +367,19 @@ validatePostings trs isRevenue defaults acctsRes amtsRes cmdtysRes = let
 
   -- Zip accounts, amounts and currencies, fill in missing values and drop empty rows.
   rows :: [(Text, Text, Text)]
-  rows = [ (acc, amt, c) | ((acc, amt), c) <- zip pairs (formSuccess [] cmdtysRes ++ repeat ""), (acc, amt) /= ("", "") ]
+  rows = filter (not . isEmpty) submitted
+  submitted = [ (acc, amt, c) | ((acc, amt), c) <- zip pairs (formSuccess [] cmdtysRes ++ repeat "") ]
     where pairs = zipDefault "" (formSuccess [] acctsRes) (formSuccess [] amtsRes)
+  isEmpty (acc, amt, _) = T.null acc && T.null amt
+
+  -- An empty first row, with others after it: it is shown again in its place,
+  -- so that the account paid from does not move up into it. If there is no
+  -- amount in the others either, nothing was entered (that account is the
+  -- form's own default), and this row is where to begin.
+  emptyFirst = case submitted of
+    r@(_, _, c) : _ | isEmpty r, not (null rows) -> Just c
+    _ -> Nothing
+  nothingEntered = isJust emptyFirst && and [T.null amt | (_, amt, _) <- rows]
 
   -- Parse values and check for incomplete rows with only an account or an amount.
   -- The boolean in unfoldr state is for special handling of 'missingamt', where
@@ -422,10 +434,13 @@ validatePostings trs isRevenue defaults acctsRes amtsRes cmdtysRes = let
   display' = flip fmap result $ \(acc, amt, c, res) -> case res of
     Left (mAccountErr, mAmountErr) -> (acc, amt, c, mAccountErr, mAmountErr)
     Right _ -> (acc, amt, c, Nothing, Nothing)
-  display = display' ++ replicate (2 - length display') ("", "", "", Nothing, Nothing)
+  display'' = [("", "", c, whenNothing missingaccount, whenNothing missingamount) | Just c <- [emptyFirst]] ++ display'
+  whenNothing e = if nothingEntered then Just e else Nothing
+  display = display'' ++ replicate (2 - length display'') ("", "", "", Nothing, Nothing)
 
   -- And finally prepare the final FormResult [Posting]
   formResult = case traverse (\(_, _, _, x) -> x) result of
+    _ | nothingEntered -> FormFailure [tr trs "Postings validation failed"]
     Left _ -> FormFailure [tr trs "Postings validation failed"]
     Right xs -> FormSuccess xs
 

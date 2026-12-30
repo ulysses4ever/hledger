@@ -17,6 +17,7 @@ const READING = {
 };
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const FAILED = 'The receipt could not be read.';
+const DOWN = 'The receipt reader is not working right now.';
 const BUSY = 'Too many receipts are being read. Try again in a moment.';
 
 test.beforeAll(async () => {
@@ -273,8 +274,8 @@ test('an empty reading, and a failing reader, say so and leave the form as it wa
   const f = await openForm(page);
   await f.note.fill('for the party');
   const today = await f.date.inputValue();
-  const expectUnchanged = async () => {
-    await expect(f.message).toHaveText(FAILED);
+  const expectUnchanged = async message => {
+    await expect(f.message).toHaveText(message);
     await expect(f.message).toBeVisible();
     await expect(f.button).toBeEnabled();
     await expect(f.amount).toHaveValue('');
@@ -285,9 +286,9 @@ test('an empty reading, and a failing reader, say so and leave the form as it wa
     await expect(page.locator('#addform .from-receipt')).toHaveCount(0);
   };
   await scan(page, { amount: '', date: '', payee: '' });
-  await expectUnchanged();
+  await expectUnchanged(FAILED);
   await scan(page, READING, 1);
-  await expectUnchanged();
+  await expectUnchanged(DOWN);
   // the message goes with the next attempt, and with the form opened again
   await scan(page, READING);
   await expect(f.message).toBeHidden();
@@ -300,17 +301,46 @@ test('an empty reading, and a failing reader, say so and leave the form as it wa
   await expect(f.message).toBeHidden();
 });
 
-test('a server that is busy, or cannot be reached, says so', async ({ page }) => {
+test('each way a scan can fail says whether the photo is to blame', async ({ page }) => {
   const f = await openForm(page);
-  await page.route('**/receipt', route => route.fulfill({ status: 503, json: { error: 'busy' } }));
+  // a 403 is tried again once, with a new token; the others are not
+  for (const [status, message, times] of [[503, BUSY, 1], [400, FAILED, 1], [415, FAILED, 1], [500, DOWN, 1], [403, DOWN, 2], ['unreachable', DOWN, 1]]) {
+    let posts = 0;
+    await page.route('**/receipt', route => {
+      posts++;
+      return status === 'unreachable' ? route.abort() : route.fulfill({ status, json: { error: 'no' } });
+    });
+    await choosePhoto(page);
+    await expect(f.message, String(status)).toHaveText(message);
+    await expect(f.button).toBeEnabled();
+    expect(posts, String(status)).toBe(times);
+    await page.unroute('**/receipt');
+  }
+});
+
+test('a page whose session has lapsed can still scan, and then save', async ({ page }) => {
+  const f = await openForm(page);
+  await page.context().clearCookies();
+  await scan(page, { ...READING, payee: 'Corner Shop Lapsed' });
+  await expect(f.payee).toHaveValue('Corner Shop Lapsed');
+  await expect(f.message).toBeHidden();
+  await page.locator('#addform button[type=submit]').click();
+  await expect(page.locator('#message')).toContainText('Transaction added.');
+  await expect(page.locator('#main-content')).toContainText('Corner Shop Lapsed');
+});
+
+test('a photo that does not get through is given up on after a minute', async ({ page }) => {
+  await page.clock.install();
+  const f = await openForm(page);
+  await page.route('**/receipt', () => {});   // (no answer, ever)
+  const sent = page.waitForRequest('**/receipt');
   await choosePhoto(page);
-  await expect(f.message).toHaveText(BUSY);
+  await sent;
+  await page.clock.fastForward(50000);
+  await expect(f.button).toBeDisabled();
+  await page.clock.fastForward(11000);
   await expect(f.button).toBeEnabled();
-  await page.unroute('**/receipt');
-  await page.route('**/receipt', route => route.abort());
-  await choosePhoto(page);
-  await expect(f.message).toHaveText(FAILED);
-  await expect(f.button).toBeEnabled();
+  await expect(f.message).toHaveText(DOWN);
 });
 
 test('a second scan replaces the first', async ({ page }) => {

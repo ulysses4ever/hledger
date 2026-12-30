@@ -1857,3 +1857,8 @@ msgstr "无法读取收据。"
 #: hledger-web/Hledger/Web/Widget/AddForm.hs
 msgid "Too many receipts are being read. Try again in a moment."
 msgstr "正在读取的收据过多。请稍后再试。"
+
+#. hledger-web: a receipt's photo did not fill the add form.
+#: hledger-web/Hledger/Web/Widget/AddForm.hs
+msgid "The receipt reader is not working right now."
+msgstr "收据读取程序目前无法工作。"

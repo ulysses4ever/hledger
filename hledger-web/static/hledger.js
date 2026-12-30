@@ -489,7 +489,8 @@ function addformKindInit() {
   var account = document.querySelector('#addform select[name=account][data-row="1"]');
   var chosen = account && account.options[account.selectedIndex];
   var key = chosen && chosen.value ? chosen.dataset.category : '';
-  addformSetKind(key ? addformKindOf(key) : (getCookie('addkind') || 'expenses'), key);
+  var rejected = document.getElementById('addform').dataset.rejected;   // (the kind it was sent as)
+  addformSetKind(key ? addformKindOf(key) : (rejected || getCookie('addkind') || 'expenses'), key);
 }
 function addformKindOf(categoryKey) {
   var g = addformCategoryGroups.find(function(g) {
@@ -505,6 +506,8 @@ function addformSetKind(kind, categoryKey) {
     kind = addformCategoryGroups[0].kind;
   }
   kinds.dataset.kind = kind;
+  var sent = document.querySelector('#addform input[name=kind]');
+  if (sent) { sent.value = kind; }
   kinds.querySelectorAll('.kind-option').forEach(function(b) {
     var on = b.dataset.kind === kind;
     b.classList.toggle('active', on);
@@ -975,14 +978,7 @@ function receiptScan(photo) {
   var scan = ++receiptScans;
   receiptMessage('');
   receiptBusy(true);
-  receiptShrink(photo).then(function(image) {
-    var data = new FormData();
-    data.append('photo', image, 'receipt');
-    data.append('_token', document.querySelector('#addform input[name=_token]').value);
-    return fetch(button.dataset.url, { method: 'POST', body: data });
-  }).then(function(response) {
-    return response.ok ? response.json() : Promise.reject(response);
-  }).then(function(reading) {
+  receiptShrink(photo).then(receiptSend).then(function(reading) {
     if (scan !== receiptScans) { return; }
     receiptBusy(false);
     var usable = ['amount', 'date', 'payee', 'category', 'account', 'note'].some(function(k) { return reading[k]; });
@@ -990,13 +986,51 @@ function receiptScan(photo) {
   }, function(failure) {
     if (scan !== receiptScans) { return; }
     receiptBusy(false);
-    receiptMessage(failure && failure.status === 503 ? button.dataset.busy : button.dataset.failed);
+    // the photo's fault, or the server's
+    var why = { 400: 'failed', 415: 'failed', 503: 'busy' }[failure.status] || 'down';
+    receiptMessage(button.dataset[why]);
   });
+}
+
+// Post the image to be read, and return the reading; or fail, with the
+// server's answer if there is one. The session the page's token belongs to
+// may have lapsed since the page was loaded (a phone's tab, left open): then
+// a new token is taken from the add page, for this and for the form's own
+// Save, and the image is sent once more. It all has a minute.
+function receiptSend(image) {
+  var url = document.getElementById('receipt-button').dataset.url;
+  var form = document.getElementById('addform');
+  var token = form.querySelector('input[name=_token]');
+  var limit = new AbortController();
+  var timer = setTimeout(function() { limit.abort(); }, 60000);
+  var post = function() {
+    var data = new FormData();
+    data.append('photo', image, 'receipt');
+    data.append('_token', token.value);
+    return fetch(url, { method: 'POST', body: data, signal: limit.signal });
+  };
+  var sent = post().then(function(response) {
+    if (response.status !== 403) { return response; }
+    return fetch(form.action, { cache: 'no-store', signal: limit.signal }).then(function(page) {
+      return page.text();
+    }).then(function(html) {
+      var fresh = new DOMParser().parseFromString(html, 'text/html').querySelector('#addform input[name=_token]');
+      if (!fresh) { return response; }
+      token.value = fresh.value;
+      return post();
+    });
+  }).then(function(response) {
+    return response.ok ? response.json() : Promise.reject(response);
+  });
+  var stop = function() { clearTimeout(timer); };
+  sent.then(stop, stop);
+  return sent;
 }
 
 // The photo as a JPEG of at most 1600 pixels on its long side, which is
 // enough to read it by; or as it is, if this browser cannot decode it. The
-// server takes 2 MB at most, so a larger one fails here.
+// server takes 2 MB at most, so a larger one fails here, as an image the
+// server does not take does there.
 function receiptShrink(photo) {
   var limit = 1900000;
   return new Promise(function(resolve) { resolve(createImageBitmap(photo)); }).then(function(bitmap) {
@@ -1016,7 +1050,7 @@ function receiptShrink(photo) {
     return new Promise(function(resolve) { canvas.toBlob(resolve, 'image/jpeg', 0.85); });
   }).catch(function() { return null; }).then(function(jpeg) {
     var image = jpeg || photo;
-    return image.size < limit ? image : Promise.reject();
+    return image.size < limit ? image : Promise.reject({ status: 415 });
   });
 }
 

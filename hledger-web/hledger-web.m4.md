@@ -276,7 +276,7 @@ hledger-web checks each value, and ignores one that is not as follows:
 - `currency` - one of the `currencies` sent. Leave it empty for the default one,
   which the amount is then taken to be in.
   With any other currency the amount is ignored too.
-- `date` - as YYYY-MM-DD
+- `date` - as YYYY-MM-DD, and not later than tomorrow
 - `category` - one of the `categories` sent
 - `account` - an asset or liability account the add form offers
 - `payee`, `note` - one line, of at most 80 characters
@@ -304,7 +304,9 @@ The command has 30 seconds, after which it is sent SIGTERM;
 a script that wraps another program should `exec` it, so that the signal reaches it.
 Its answer can be at most 64 kB, and at most two photos are read at a time.
 An exit status other than zero, or an answer that is not a JSON object, counts as a failure,
-and the form says that the receipt could not be read.
+and the form says that the receipt reader is not working.
+When the command could read nothing on the photo, it should print an empty object, `{}`, and exit normally:
+the form then says that the receipt could not be read.
 What the command writes to its standard error ends up in the server's log.
 
 A photo can be up to 2 MB as sent.
