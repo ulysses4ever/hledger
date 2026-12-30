@@ -39,7 +39,8 @@ highlighting.
   with `--css`.
 - `receipt.spec.js` — `--receipt-reader`, filling the add form from a receipt's photo:
   what is filled and what is kept, on a second scan too, the photo made small enough to
-  send, and what the form says when the receipt was not read. This spec starts a second
+  send, what the form says when the receipt was not read, and having a photo that was
+  read quickly read again. This spec starts a second
   hledger-web, with a script that stands in for the reader.
 - `month-view.spec.js` — the journal and an account's register open on today's month
   (here `--today`), with links to the months before and after, and the journal says how

@@ -191,12 +191,17 @@ writeScript f ls = do
 
 -- | Post a file as a receipt's photo, with the token of the journal page's form.
 postPhoto :: FilePath -> T.Text -> YesodExample App ()
-postPhoto f mediatype = do
+postPhoto = postPhotoWith []
+
+-- | The same, with these form fields too.
+postPhotoWith :: [(T.Text, T.Text)] -> FilePath -> T.Text -> YesodExample App ()
+postPhotoWith params f mediatype = do
   get JournalR
   request $ do
     setMethod "POST"
     setUrl ReceiptR
     addToken
+    for_ params $ uncurry addPostParam
     addFile "photo" f mediatype
 
 -- | The current response's body, as JSON.
@@ -2290,6 +2295,24 @@ hledgerWebTest = do
               [ object ["name" .= ("liabilities:card" :: T.Text), "last4" .= ("4242" :: T.Text)]
               , object ["name" .= ("liabilities:other card" :: T.Text), "last4" .= ("1234 0987" :: T.Text)] ]
           ]
+
+      yit "asks the reader to be thorough when the form does" $ do
+        readerAnswers 0 "{}"
+        for_ [([("thorough", "1")], Just (Bool True)), ([("thorough", "")], Nothing), ([], Nothing)] $ \(params, expected) -> do
+          postPhotoWith params photo "image/png"
+          statusIs 200
+          mrequest <- liftIO $ decodeFileStrict (reader ++ ".request")
+          case mrequest of
+            Just (Object o) -> assertEq ("thorough, when posted " ++ show params) (KM.lookup "thorough" o) expected
+            _ -> failing "the request is not a JSON object"
+
+      yit "says that a reading was a quick one, when the reader does" $ do
+        let payee = "payee" .= ("Corner Market" :: T.Text)
+        quick <- checked [payee, "quick" .= True]
+        assertEq "a quick reading" quick $ object [payee, "quick" .= True]
+        for_ [Bool False, String "yes", String "true", Number 1, Null] $ \v -> do
+          other <- checked [payee, "quick" .= v]
+          assertEq ("quick: " ++ show v) other $ object [payee]
 
       yit "sends the reader a larger photo whole" $ do
         let large = dir </> "large.png"

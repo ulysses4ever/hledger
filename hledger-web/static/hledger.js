@@ -890,10 +890,16 @@ function calcInit() {
 // takes or picks a photo of a receipt, which the server has read (see
 // ReceiptR), and what was read fills the form, tinted until it is touched.
 // What the person has typed or picked since the form opened is never
-// changed; what the form opened with gives way to the receipt.
+// changed; what the form opened with gives way to the receipt. When the
+// server says that the reading was a quick one, a button above the form
+// has the same photo read once more, thoroughly.
 
 // Counts the scans, so that an answer can tell if it is still wanted.
 var receiptScans = 0;
+
+// The photo of a quick reading, as it was sent, for as long as it can be
+// tried again.
+var receiptPhoto = null;
 
 function receiptInit() {
   var form = document.getElementById('addform');
@@ -906,6 +912,10 @@ function receiptInit() {
     file.value = '';   // (so that the same photo can be picked again)
     if (photo) { receiptScan(photo); }
   });
+  document.getElementById('receipt-again').addEventListener('click', receiptScanAgain);
+  // (closed, the form needs no photo, nor the answer to a scan under way)
+  var dialog = form.closest('dialog');
+  if (dialog) { dialog.addEventListener('close', receiptReset); }
   var touched = function(e) {
     var el = e.target;
     receiptTouch(el);
@@ -935,7 +945,7 @@ function receiptUntint(el) {
   if (el) { el.classList.remove('from-receipt'); }
 }
 
-// The form opens: nothing in it is touched, or from a receipt, and a scan
+// The form opens, or closes: nothing in it is touched, or from a receipt, and a scan
 // still under way is not for it. (Shown again after a rejected Save, what
 // it holds is what the person entered, or let stand: all of it is touched.)
 function receiptReset() {
@@ -943,6 +953,7 @@ function receiptReset() {
   receiptScans++;
   document.querySelectorAll('#addform [data-touched]').forEach(function(el) { delete el.dataset.touched; });
   document.querySelectorAll('#addform .from-receipt').forEach(receiptUntint);
+  receiptKeep(null);
   receiptBusy(false);
   receiptMessage('');
   if (document.querySelector('#addform[data-rejected]')) {
@@ -951,16 +962,25 @@ function receiptReset() {
   }
 }
 
-// While busy the button is disabled, which takes the focus off it; that is
-// given back afterwards, unless it has gone elsewhere.
-var receiptHadFocus = false;
+// Keep this photo to be tried again, and offer that; or neither.
+function receiptKeep(image) {
+  receiptPhoto = image;
+  document.getElementById('receipt-again').hidden = !image;
+}
+
+// While busy the buttons are disabled, which takes the focus off the one
+// pressed; that is given back afterwards, unless it has gone elsewhere (and
+// goes to the camera button if the other is no longer shown).
+var receiptHadFocus = null;
 function receiptBusy(on) {
   var button = document.getElementById('receipt-button');
-  if (on) { receiptHadFocus = document.activeElement === button; }
-  button.disabled = on;
+  var again = document.getElementById('receipt-again');
+  if (on) { receiptHadFocus = [button, again].find(function(b) { return document.activeElement === b; }); }
+  button.disabled = again.disabled = on;
   if (!on && receiptHadFocus) {
-    receiptHadFocus = false;
-    if (document.activeElement === button || document.activeElement === document.body) { button.focus(); }
+    var had = receiptHadFocus;
+    receiptHadFocus = null;
+    if (document.activeElement === had || document.activeElement === document.body) { (had.hidden ? button : had).focus(); }
   }
   button.classList.toggle('busy', on);
   if (on) { button.setAttribute('aria-busy', 'true'); } else { button.removeAttribute('aria-busy'); }
@@ -974,14 +994,29 @@ function receiptMessage(text) {
 
 // Have this photo read, and fill the form with what was read.
 function receiptScan(photo) {
+  receiptBusy(true);
+  receiptKeep(null);
+  receiptRead(receiptShrink(photo), false);
+}
+
+// Have the photo of a quick reading read again, thoroughly.
+function receiptScanAgain() {
+  receiptBusy(true);
+  receiptRead(Promise.resolve(receiptPhoto), true);
+}
+
+// Send the image that is coming, and fill the form with the answer. One
+// that fails changes nothing but the message.
+function receiptRead(coming, thorough) {
   var button = document.getElementById('receipt-button');
   var scan = ++receiptScans;
+  var image;
   receiptMessage('');
-  receiptBusy(true);
-  receiptShrink(photo).then(receiptSend).then(function(reading) {
+  coming.then(function(i) { image = i; return receiptSend(image, thorough); }).then(function(reading) {
     if (scan !== receiptScans) { return; }
-    receiptBusy(false);
     var usable = ['amount', 'date', 'payee', 'category', 'account', 'note'].some(function(k) { return reading[k]; });
+    if (usable) { receiptKeep(reading.quick ? image : null); }
+    receiptBusy(false);
     if (usable) { receiptFill(reading); } else { receiptMessage(button.dataset.failed); }
   }, function(failure) {
     if (scan !== receiptScans) { return; }
@@ -992,12 +1027,12 @@ function receiptScan(photo) {
   });
 }
 
-// Post the image to be read, and return the reading; or fail, with the
+// Post the image to be read (thoroughly?), and return the reading; or fail, with the
 // server's answer if there is one. The session the page's token belongs to
 // may have lapsed since the page was loaded (a phone's tab, left open): then
 // a new token is taken from the add page, for this and for the form's own
 // Save, and the image is sent once more. It all has a minute.
-function receiptSend(image) {
+function receiptSend(image, thorough) {
   var url = document.getElementById('receipt-button').dataset.url;
   var form = document.getElementById('addform');
   var token = form.querySelector('input[name=_token]');
@@ -1007,6 +1042,7 @@ function receiptSend(image) {
     var data = new FormData();
     data.append('photo', image, 'receipt');
     data.append('_token', token.value);
+    if (thorough) { data.append('thorough', '1'); }
     return fetch(url, { method: 'POST', body: data, signal: limit.signal });
   };
   var sent = post().then(function(response) {

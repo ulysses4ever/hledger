@@ -233,7 +233,11 @@ What the receipt filled in is tinted until you change it.
 What you typed or picked yourself is never changed
 (so an amount is not filled in beside another currency that you picked),
 and nothing is saved until you press Save.
-The button is not shown with `--showroom`.
+When the command says that its reading was a quick one,
+the form also shows a button, "Try again with AI", which has the same photo read once more, thoroughly.
+The second reading replaces what the first one filled in, but not what you have changed since.
+If it fails, the first one stays, and you can try again.
+The camera button is not shown with `--showroom`.
 
 For each photo hledger-web runs the command, which gets one JSON document on its standard input:
 
@@ -250,6 +254,8 @@ For each photo hledger-web runs the command, which gets one JSON document on its
 
 - `media_type` is `image/jpeg`, `image/png` or `image/webp`.
   The browser makes the photo a JPEG of at most 1600 pixels on its long side, if it can.
+- `thorough` is there, and `true`, only when "Try again with AI" was pressed.
+  The command should then read the photo as well as it can.
 - `currencies` are those the add form offers, its default first.
 - `categories` are the expense accounts the form offers.
 - `payees` are the journal's payees, the most used first, at most 300,
@@ -284,6 +290,9 @@ hledger-web checks each value, and ignores one that is not as follows:
 - `category` - one of the `categories` sent
 - `account` - an asset or liability account the add form offers
 - `payee`, `note` - one line, of at most 80 characters
+- `quick` - `true` (not a string) if this was a quick reading, which a thorough one could better.
+  The form then shows the "Try again with AI" button.
+  A command that has only one way of reading leaves this out.
 
 For example, this reader finds what it can in the text on the receipt
 (`photo_text` stands for the text recognition of your choice):

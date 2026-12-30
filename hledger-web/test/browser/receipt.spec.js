@@ -1,7 +1,8 @@
 // Browser tests for --receipt-reader: a camera button in the add form sends a
 // receipt's photo to be read, and fills in what the person has not. This spec
 // starts its own hledger-web, with a fake reader: a script which keeps the
-// request it got and prints the answer the test prepared.
+// request it got and prints the answer the test prepared, which can be another
+// one for a request to be thorough.
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const os = require('os');
@@ -25,7 +26,11 @@ test.beforeAll(async () => {
   test.setTimeout(120000);
   tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'hledger-web-receipt-'));
   reader = path.join(tmpdir, 'reader.sh');
-  fs.writeFileSync(reader, '#!/bin/sh\ncat > "$0.request"; cat "$0.response"; exit "$(cat "$0.exit" 2>/dev/null || echo 0)"\n');
+  fs.writeFileSync(reader, `#!/bin/sh
+cat > "$0.request"
+a="$0"; if grep -q '"thorough":true' "$0.request"; then a="$0.thorough"; fi
+cat "$a.response"; exit "$(cat "$a.exit" 2>/dev/null || echo 0)"
+`);
   fs.chmodSync(reader, 0o755);
   // the fixture has one asset account and no currencies: a card, and two to pick from
   const journal = path.join(tmpdir, 'receipt.journal');
@@ -53,10 +58,12 @@ test.afterEach(async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-function readerAnswers(reading, code = 0) {
-  fs.writeFileSync(reader + '.response', typeof reading === 'string' ? reading : JSON.stringify(reading));
-  fs.writeFileSync(reader + '.exit', String(code));
+function readerAnswers(reading, code = 0, kind = '') {
+  fs.writeFileSync(reader + kind + '.response', typeof reading === 'string' ? reading : JSON.stringify(reading));
+  fs.writeFileSync(reader + kind + '.exit', String(code));
 }
+const thoroughReaderAnswers = (reading, code) => readerAnswers(reading, code, '.thorough');
+const readerRequest = () => JSON.parse(fs.readFileSync(reader + '.request', 'utf8'));
 
 // The form's controls.
 const form = page => {
@@ -67,7 +74,7 @@ const form = page => {
     category: at('.category-select'), subcategory: at('select[name=account][data-row="1"]'),
     account: at('select[name=account][data-row="2"]'),
     kind: k => at(`.kind-option[data-kind=${k}]`), message: at('#receipt-message'),
-    button: page.locator('#receipt-button'),
+    button: page.locator('#receipt-button'), again: at('#receipt-again'),
   };
 };
 const expectTinted = control => expect(control).toHaveClass(/from-receipt/);
@@ -91,6 +98,16 @@ async function scan(page, reading, code) {
   await answered;
   await expect(page.locator('#receipt-button')).toBeEnabled();
 }
+
+// Have the photo read again, like this, and wait for that answer.
+async function scanAgain(page, reading, code) {
+  thoroughReaderAnswers(reading, code);
+  const answered = page.waitForResponse('**/receipt');
+  await page.locator('#receipt-again').click();
+  await answered;
+  await expect(page.locator('#receipt-button')).toBeEnabled();
+}
+const QUICK = { ...READING, quick: true };
 
 const setCookies = (page, cookies) =>
   page.context().addCookies(Object.entries(cookies).map(([name, value]) => ({ name, value: encodeURIComponent(value), url: URL })));
@@ -360,6 +377,131 @@ test('a second scan replaces the first', async ({ page }) => {
   for (const c of [f.note, f.account]) await expectUntinted(c);
 });
 
+test('a quick reading can be tried again, thoroughly, with the same photo', async ({ page }) => {
+  const f = await openForm(page);
+  await expect(f.again).toBeHidden();
+  await scan(page, READING);
+  await expect(f.amount).toHaveValue('37.36');
+  await expect(f.again).toBeHidden();   // (not a quick one)
+  await scan(page, QUICK);
+  await expect(f.again).toBeVisible();
+  await expect(f.again).toHaveText('Try again with AI');
+  await expect(f.amount).toHaveValue('37.36');
+  const first = readerRequest();
+  expect(first).not.toHaveProperty('thorough');
+  // what is typed between the two is kept; the rest of the first reading gives way
+  await f.payee.fill('Corner Bakery');
+  await scanAgain(page, { amount: '12.00', payee: 'Corner Shop', category: 'expenses:transport:transit' });
+  const second = readerRequest();
+  expect(second.thorough).toBe(true);
+  expect(second.image).toBe(first.image);
+  expect(second.media_type).toBe(first.media_type);
+  await expect(f.amount).toHaveValue('12.00');
+  await expectTinted(f.amount);
+  await expect(f.subcategory).toHaveValue('expenses:transport:transit');
+  await expect(f.note).toHaveValue('');
+  await expect(f.payee).toHaveValue('Corner Bakery');
+  await expectUntinted(f.payee);
+  await expect(f.again).toBeHidden();
+  await expect(f.message).toBeHidden();
+  expect(await page.evaluate(() => receiptPhoto)).toBeNull();
+});
+
+test('a second reading that is quick too can be tried again as well', async ({ page }) => {
+  const f = await openForm(page);
+  await scan(page, QUICK);
+  const first = readerRequest();
+  await scanAgain(page, { ...QUICK, amount: '12.00' });
+  await expect(f.amount).toHaveValue('12.00');
+  await expect(f.again).toBeVisible();
+  await scanAgain(page, { ...READING, amount: '13.00' });
+  await expect(f.amount).toHaveValue('13.00');
+  expect(readerRequest().image).toBe(first.image);
+  await expect(f.again).toBeHidden();
+});
+
+test('a second reading that fails leaves the first, and can be tried again', async ({ page }) => {
+  const f = await openForm(page);
+  await scan(page, QUICK);
+  for (const [reading, code, message] of [[READING, 1, DOWN], [{}, 0, FAILED]]) {
+    await scanAgain(page, reading, code);
+    await expect(f.message).toHaveText(message);
+    await expect(f.amount).toHaveValue('37.36');
+    await expect(f.payee).toHaveValue('Corner Market');
+    await expectTinted(f.payee);
+    await expect(f.again).toBeVisible();
+    await expect(f.again).toBeEnabled();
+  }
+  // a session that has lapsed meanwhile does not matter
+  await page.context().clearCookies();
+  await scanAgain(page, { ...READING, payee: 'Corner Shop' });
+  await expect(f.payee).toHaveValue('Corner Shop');
+  expect(readerRequest().thorough).toBe(true);
+  await expect(f.message).toBeHidden();
+  await expect(f.again).toBeHidden();
+});
+
+test('the photo of a quick reading is dropped with another photo, and with the form', async ({ page }) => {
+  const f = await openForm(page);
+  const kept = () => page.evaluate(() => receiptPhoto !== null);
+  await scan(page, QUICK);
+  expect(await kept()).toBe(true);
+  // another photo, from the moment it is chosen, and though it cannot be read
+  let answer;
+  const held = new Promise(resolve => { answer = resolve; });
+  await page.route('**/receipt', async route => { await held; await route.continue(); });
+  readerAnswers(READING, 1);
+  await choosePhoto(page);
+  await expect(f.button).toBeDisabled();
+  await expect(f.again).toBeHidden();
+  expect(await kept()).toBe(false);
+  answer();
+  await expect(f.message).toHaveText(DOWN);
+  await expect(f.again).toBeHidden();
+  await page.unroute('**/receipt');
+  // the form closed
+  await scan(page, QUICK);
+  await expect(f.again).toBeVisible();
+  await page.locator('#addmodal .close').click();
+  await expect.poll(kept).toBe(false);
+  await page.locator('body').press('a');
+  await expect(f.amount).toBeVisible();
+  await expect(f.again).toBeHidden();
+});
+
+test('a quick answer that comes when the form is closed leaves no photo behind', async ({ page }) => {
+  const f = await openForm(page);
+  let answer;
+  const held = new Promise(resolve => { answer = resolve; });
+  await page.route('**/receipt', async route => { await held; await route.continue(); });
+  readerAnswers(QUICK);
+  await choosePhoto(page);
+  await expect(f.button).toBeDisabled();
+  await page.locator('#addmodal .close').click();
+  const answered = page.waitForResponse('**/receipt');
+  answer();
+  await (await answered).finished();
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve)));   // (the page has dealt with it)
+  expect(await page.evaluate(() => receiptPhoto)).toBeNull();
+});
+
+test('the second reading is busy as a scan is, and leaves the focus on a button', async ({ page }) => {
+  const f = await openForm(page);
+  await scan(page, QUICK);
+  let answer;
+  const held = new Promise(resolve => { answer = resolve; });
+  await page.route('**/receipt', async route => { await held; await route.continue(); });
+  thoroughReaderAnswers(READING);
+  await f.again.focus();
+  await f.again.press('Enter');
+  for (const b of [f.button, f.again]) await expect(b).toBeDisabled();
+  await expect(f.button).toHaveAttribute('aria-busy', 'true');
+  answer();
+  await expect(f.button).toBeEnabled();
+  await expect(f.again).toBeHidden();
+  await expect(f.button).toBeFocused();   // (the one pressed is gone)
+});
+
 test('an amount is not filled beside another currency picked', async ({ page }) => {
   const f = await openForm(page);
   await f.currency.selectOption('EUR');
@@ -507,6 +649,23 @@ test.describe('on a phone', () => {
     await expect(f.payee).toHaveValue('Corner Shop');
     await expect(f.amount).toHaveValue('5');
   });
+
+  test('the button to try again is a finger\'s target, and fits a small screen', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    const f = await openForm(page);
+    await scan(page, QUICK);
+    // alone, and beside the sentence of a second reading that failed
+    for (const failed of [false, true]) {
+      if (failed) await scanAgain(page, READING, 1);
+      await expect(f.message).toBeVisible({ visible: failed });
+      const b = await f.again.boundingBox();
+      expect(b.height).toBeGreaterThanOrEqual(38);
+      expect(b.x).toBeGreaterThanOrEqual(0);
+      expect(b.x + b.width).toBeLessThanOrEqual(320);
+      expect(await page.locator('#addmodal').evaluate(d => d.scrollWidth - d.clientWidth)).toBe(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    }
+  });
 });
 
 test('no button without a reader, nor where no new entry is made', async ({ page, baseURL }) => {
@@ -514,6 +673,6 @@ test('no button without a reader, nor where no new entry is made', async ({ page
     const response = await page.goto(url);
     expect(response.status(), url).toBe(200);
     await expect(page.locator('#addform'), url).toHaveCount(1);
-    for (const id of ['button', 'file', 'message']) await expect(page.locator('#receipt-' + id), url).toHaveCount(0);
+    for (const id of ['button', 'file', 'message', 'again']) await expect(page.locator('#receipt-' + id), url).toHaveCount(0);
   }
 });

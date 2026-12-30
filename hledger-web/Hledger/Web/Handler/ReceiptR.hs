@@ -20,6 +20,7 @@ import Hledger.Web.WebOptions (receiptReaderOn)
 -- | Read a receipt's photo, posted as the file "photo", with the
 -- --receipt-reader command, and answer what the add form can use of it, as
 -- JSON; or an error status, with a JSON object saying why. Nothing is saved.
+-- With a "thorough" field the reader is asked to be that.
 postReceiptR :: Handler Value
 postReceiptR = do
   VD{opts, j, today, perms} <- getViewData
@@ -33,10 +34,11 @@ postReceiptR = do
   unless (mediatype `elem` ["image/jpeg", "image/png", "image/webp"]) $
     refuse status415 "not a JPEG, PNG or WebP image"
   image <- fileSourceByteString photo
+  thorough <- maybe False (not . T.null) <$> lookupPostParam "thorough"
   busy <- appReceiptBusy <$> getYesod
   let context = receiptContext j today
   result <- liftIO $ ifNotBusy busy $
-    runReceiptReader cmd readerSeconds $ encode $ receiptRequest context mediatype image
+    runReceiptReader cmd readerSeconds $ encode $ receiptRequest context thorough mediatype image
   case result of
     Nothing -> refuse status503 "busy"
     Just (Left err) -> unreadable err

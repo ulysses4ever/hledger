@@ -1402,3 +1402,8 @@ msgstr "Сейчас читается слишком много чеков. По
 #: hledger-web/Hledger/Web/Widget/AddForm.hs
 msgid "The receipt reader is not working right now."
 msgstr "Распознавание чеков сейчас не работает."
+
+#. hledger-web: a button by the add form, when a receipt's photo was read quickly: have it read again, by an AI.
+#: hledger-web/templates/add-form.hamlet
+msgid "Try again with AI"
+msgstr "Попробовать ещё раз с ИИ"

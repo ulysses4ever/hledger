@@ -1402,3 +1402,8 @@ msgstr "Es werden gerade zu viele Kassenbons gelesen. Versuchen Sie es gleich no
 #: hledger-web/Hledger/Web/Widget/AddForm.hs
 msgid "The receipt reader is not working right now."
 msgstr "Der Kassenbon-Leser funktioniert gerade nicht."
+
+#. hledger-web: a button by the add form, when a receipt's photo was read quickly: have it read again, by an AI.
+#: hledger-web/templates/add-form.hamlet
+msgid "Try again with AI"
+msgstr "Noch einmal mit KI versuchen"

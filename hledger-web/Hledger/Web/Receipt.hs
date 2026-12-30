@@ -90,9 +90,12 @@ receiptContext j today = ReceiptContext
       [ w | ("last4", v) <- M.findWithDefault [] a (jdeclaredaccounttags j)
       , w <- T.words (T.replace "," " " v), T.length w == 4, T.all isDigit w ]
 
--- | The document the reader gets: the photo, of this media type, and the books' context.
-receiptRequest :: ReceiptContext -> Text -> ByteString -> Value
-receiptRequest ReceiptContext{rcToday, rcCurrencies, rcCategories, rcPayees, rcCards} mediatype image = object
+-- | The document the reader gets: the photo, of this media type, and the
+-- books' context; and whether to be thorough, when a quick reading of the
+-- photo was not good enough.
+receiptRequest :: ReceiptContext -> Bool -> Text -> ByteString -> Value
+receiptRequest ReceiptContext{rcToday, rcCurrencies, rcCategories, rcPayees, rcCards} thorough mediatype image = object $
+  ["thorough" .= True | thorough] ++
   [ "image" .= TE.decodeUtf8 (B64.encode image)
   , "media_type" .= mediatype
   , "today" .= T.pack (show rcToday)
@@ -112,13 +115,16 @@ receiptRequest ReceiptContext{rcToday, rcCurrencies, rcCategories, rcPayees, rcC
 -- is dropped: fields unknown, empty (the reader is unsure) or malformed,
 -- and names that are not the books'. An amount always comes with its
 -- currency, if the books have any: the default one, unless the reader said.
+-- A reader can also say that the reading was a quick one, with a true "quick".
 checkReading :: ReceiptContext -> Value -> Object
 checkReading ReceiptContext{rcToday, rcCurrencies, rcCategories, rcPayable} reading
   | "amount" `KM.member` valids, not ("currency" `KM.member` valids), defcurrency : _ <- rcCurrencies
   = KM.insert "currency" (String defcurrency) valids
   | otherwise = valids
   where
-    valids = KM.fromList [ (k, String v) | (k, valid) <- fields, Just (String v) <- [field k], valid v ]
+    valids = KM.fromList $
+      [ (k, String v) | (k, valid) <- fields, Just (String v) <- [field k], valid v ] ++
+      [ ("quick", Bool True) | field "quick" == Just (Bool True) ]
     field k = case reading of
       Object o -> KM.lookup k o
       _ -> Nothing

@@ -1779,3 +1779,8 @@ msgstr "Se están leyendo demasiados recibos. Inténtelo de nuevo en un momento.
 #: hledger-web/Hledger/Web/Widget/AddForm.hs
 msgid "The receipt reader is not working right now."
 msgstr "El lector de recibos no funciona en este momento."
+
+#. hledger-web: a button by the add form, when a receipt's photo was read quickly: have it read again, by an AI.
+#: hledger-web/templates/add-form.hamlet
+msgid "Try again with AI"
+msgstr "Volver a intentarlo con IA"

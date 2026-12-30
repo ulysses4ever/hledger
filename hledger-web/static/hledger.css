@@ -784,7 +784,8 @@ dialog:has(.calc-open)::-webkit-scrollbar {
 
 /* Filling the form from a receipt (hledger.js): the camera button beside
    the form's heading, which turns while the photo is being read; what a
-   receipt filled in, tinted until it is touched; and why it did not. */
+   receipt filled in, tinted until it is touched; and above the form, why
+   it did not, and the button to have a photo read again. */
 .receipt-button {
   width: 44px;
   height: 38px;
@@ -853,9 +854,21 @@ dialog:has(.calc-open)::-webkit-scrollbar {
 #addform .form-control.from-receipt {
   background-color: var(--from-receipt);
 }
+#addform .receipt-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 12px;
+}
 #addform .receipt-message {
   margin-bottom: 12px;
   color: var(--negative);
+}
+#addform .receipt-again {
+  min-height: 38px;
+  max-width: 100%;
+  margin-bottom: 12px;
+  white-space: normal;
 }
 
 /* The last posting row's amount is hledger's to work out, so it is not
