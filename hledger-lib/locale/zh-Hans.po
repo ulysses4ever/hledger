@@ -1868,6 +1868,11 @@ msgstr "正在读取的收据过多。请稍后再试。"
 msgid "The receipt reader is not working right now."
 msgstr "收据读取程序目前无法工作。"
 
+#. hledger-web: a receipt's photo or PDF is too big to send.
+#: hledger-web/Hledger/Web/Widget/AddForm.hs
+msgid "The file is too big (the limit is 2 MB)."
+msgstr "文件太大（上限为 2 MB）。"
+
 #. hledger-web: a button by the add form, when a receipt's photo was read quickly: have it read again, by an AI.
 #: hledger-web/templates/add-form.hamlet
 msgid "Try again with AI"

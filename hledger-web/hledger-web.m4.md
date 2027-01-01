@@ -231,7 +231,7 @@ Editing, uploading and downloading journal files is described [below](#editing-u
 
 hledger-web does not read receipts itself, but it can ask a command of yours to.
 With `--receipt-reader=CMD`, the add form has a camera button.
-It takes a photo of a receipt, or picks one you have,
+It takes a photo of a receipt, or picks a photo or PDF you have,
 and the form comes back filled with what the command read, for you to check and save.
 What the receipt filled in is tinted until you change it.
 What you typed or picked yourself is never changed
@@ -241,6 +241,7 @@ When the command says that its reading was a quick one,
 the form also shows a button, "Try again with AI", which has the same photo read once more, thoroughly.
 The second reading replaces what the first one filled in, but not what you have changed since.
 If it fails, the first one stays, and you can try again.
+A file over 2 MB is refused by the page, unless it is a photo, which the page can make smaller.
 The camera button is not shown with `--showroom`.
 
 For each photo hledger-web runs the command, which gets one JSON document on its standard input:
@@ -256,8 +257,10 @@ For each photo hledger-web runs the command, which gets one JSON document on its
   "accounts": [{"name": "liabilities:card", "last4": "4242"}] }
 ```
 
-- `media_type` is `image/jpeg`, `image/png` or `image/webp`.
-  The browser makes the photo a JPEG of at most 1600 pixels on its long side, if it can.
+- `media_type` is `image/jpeg`, `image/png`, `image/webp` or `application/pdf`.
+  The browser makes a photo a JPEG of at most 1600 pixels on its long side, if it can.
+  A file sent without one of these types is known by its first bytes, or else refused.
+  A PDF comes as it is, also under `image`, every page of it; a long receipt may run over two, and a command that reads only one page should take the first.
 - `thorough` is there, and `true`, only when "Try again with AI" was pressed.
   The command should then read the photo as well as it can.
 - `currencies` are those the add form offers, its default first.

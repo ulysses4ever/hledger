@@ -104,9 +104,9 @@ addModal addR j today macct = do
 |]
 
 -- | The camera button beside the heading over a new entry's form, which
--- fills the form from a receipt's photo (hledger.js); nothing when there is
+-- fills the form from a receipt's photo or PDF (hledger.js); nothing when there is
 -- no --receipt-reader. The file input it opens has no capture attribute, so
--- that a phone offers its photos beside its camera.
+-- that a phone offers its photos and files beside its camera.
 receiptButton :: Widget
 receiptButton = do
   opts <- appOpts <$> getYesod
@@ -115,10 +115,11 @@ $if isJust (receiptReaderOn opts)
   <button type=button #receipt-button .receipt-button data-url=@{ReceiptR}
       data-failed=_{HMsg "The receipt could not be read."}
       data-down=_{HMsg "The receipt reader is not working right now."}
+      data-toobig=_{HMsg "The file is too big (the limit is 2 MB)."}
       data-busy=_{HMsg "Too many receipts are being read. Try again in a moment."}
       title=_{HMsg "Scan a receipt"} aria-label=_{HMsg "Scan a receipt"}>
     <span .glyphicon .glyphicon-camera aria-hidden="true">
-  <input type=file #receipt-file accept="image/*" hidden>
+  <input type=file #receipt-file accept="image/*,application/pdf" hidden>
 |]
 
 -- | The form for a transaction: empty for a new one, or filled with an

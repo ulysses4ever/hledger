@@ -1408,6 +1408,11 @@ msgstr "Es werden gerade zu viele Kassenbons gelesen. Versuchen Sie es gleich no
 msgid "The receipt reader is not working right now."
 msgstr "Der Kassenbon-Leser funktioniert gerade nicht."
 
+#. hledger-web: a receipt's photo or PDF is too big to send.
+#: hledger-web/Hledger/Web/Widget/AddForm.hs
+msgid "The file is too big (the limit is 2 MB)."
+msgstr "Die Datei ist zu groß (höchstens 2 MB)."
+
 #. hledger-web: a button by the add form, when a receipt's photo was read quickly: have it read again, by an AI.
 #: hledger-web/templates/add-form.hamlet
 msgid "Try again with AI"

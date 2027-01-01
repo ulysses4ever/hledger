@@ -19,6 +19,7 @@ const READING = {
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const FAILED = 'The receipt could not be read.';
 const DOWN = 'The receipt reader is not working right now.';
+const TOOBIG = 'The file is too big (the limit is 2 MB).';
 const BUSY = 'Too many receipts are being read. Try again in a moment.';
 
 test.beforeAll(async () => {
@@ -599,19 +600,77 @@ test('a large photo is sent as a JPEG no wider than 1600', async ({ page }) => {
   expect(jpegSize(Buffer.from(request.image, 'base64'))).toEqual([1600, 1067]);
 });
 
-test('a file the browser cannot decode is sent as it is, unless it is too large to', async ({ page }) => {
+test('a file the browser cannot decode is sent as it is', async ({ page }) => {
   const f = await openForm(page);
   readerAnswers(READING);
-  let posts = 0;
-  page.on('request', r => { if (r.url().endsWith('/receipt')) posts++; });
   await page.locator('#receipt-file').setInputFiles({ name: 'odd.webp', mimeType: 'image/webp', buffer: Buffer.from('not an image') });
   await expect(f.amount).toHaveValue('37.36');
   const request = JSON.parse(fs.readFileSync(reader + '.request', 'utf8'));
   expect(request.media_type).toBe('image/webp');
   expect(Buffer.from(request.image, 'base64').toString()).toBe('not an image');
-  await page.locator('#receipt-file').setInputFiles({ name: 'odd.webp', mimeType: 'image/webp', buffer: Buffer.alloc(1900000, 'x') });
-  await expect(f.message).toHaveText(FAILED);
-  await expect(f.button).toBeEnabled();
+});
+
+test('a PDF can be picked, and is sent as it is, without an attempt to draw it', async ({ page }) => {
+  const f = await openForm(page);
+  await expect(page.locator('#receipt-file')).toHaveAttribute('accept', 'image/*,application/pdf');
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap;
+    window.decoded = 0;
+    window.createImageBitmap = (...args) => { window.decoded++; return decode(...args); };
+  });
+  readerAnswers(QUICK);
+  const pdf = Buffer.from('%PDF-1.4\n% an invented receipt\n\x00\xff\n%%EOF\n', 'latin1');
+  await page.locator('#receipt-file').setInputFiles({ name: 'receipt.pdf', mimeType: 'application/pdf', buffer: pdf });
+  await expect(f.amount).toHaveValue('37.36');
+  const expectPdf = request => {
+    expect(request.media_type).toBe('application/pdf');
+    expect(Buffer.from(request.image, 'base64').equals(pdf)).toBe(true);
+  };
+  expectPdf(readerRequest());
+  expect(await page.evaluate(() => window.decoded)).toBe(0);
+  // and so it is when it is tried again
+  await scanAgain(page, { ...READING, amount: '12.00' });
+  await expect(f.amount).toHaveValue('12.00');
+  expectPdf(readerRequest());
+});
+
+test('a PDF that the browser has no type for is read as one', async ({ page }) => {
+  const f = await openForm(page);
+  readerAnswers(READING);
+  const pdf = '%PDF-1.4\n% an invented receipt\n%%EOF\n';
+  const sent = await page.evaluate(pdf => {
+    const files = new DataTransfer();
+    files.items.add(new File([pdf], 'receipt', { type: '' }));
+    const input = document.getElementById('receipt-file');
+    input.files = files.files;
+    const type = input.files[0].type;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return type;
+  }, pdf);
+  expect(sent).toBe('');
+  await expect(f.amount).toHaveValue('37.36');
+  const request = readerRequest();
+  expect(request.media_type).toBe('application/pdf');
+  expect(Buffer.from(request.image, 'base64').toString()).toBe(pdf);
+});
+
+test('a file too big to send, and not a photo to make smaller, is not sent, and the form says so', async ({ page }) => {
+  const f = await openForm(page);
+  readerAnswers(READING);
+  let posts = 0;
+  page.on('request', r => { if (r.url().endsWith('/receipt')) posts++; });
+  for (const [name, mimeType] of [['big.pdf', 'application/pdf'], ['odd.webp', 'image/webp']]) {
+    await page.locator('#receipt-file').setInputFiles({ name, mimeType, buffer: Buffer.alloc(1900000, 'x') });
+    await expect(f.message, name).toHaveText(TOOBIG);
+    await expect(f.button).toBeEnabled();
+    // (the message goes before the next one)
+    await page.evaluate(() => receiptMessage(''));
+  }
+  expect(posts).toBe(0);
+  // a photo as big is made smaller, and sent
+  await page.locator('#receipt-file').setInputFiles({ name: 'big.png', mimeType: 'image/png', buffer: Buffer.concat([PNG, Buffer.alloc(2500000)]) });
+  await expect(f.amount).toHaveValue('37.36');
+  await expect(f.message).toBeHidden();
   expect(posts).toBe(1);
 });
 

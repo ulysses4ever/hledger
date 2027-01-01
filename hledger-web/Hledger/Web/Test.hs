@@ -2425,6 +2425,37 @@ hledgerWebTest = do
             assertEq "the photo's bytes" (B64.decode (TE.encodeUtf8 image) == Right bytes) True
           _ -> failing "the request has no image"
 
+      yit "hands the reader a PDF as it is" $ do
+        let pdf = dir </> "receipt.pdf"
+            bytes = "%PDF-1.4\n% an invented receipt\n\0\255\n%%EOF\n"
+        liftIO $ BS.writeFile pdf bytes
+        readerAnswers 0 "{}"
+        postPhoto pdf "application/pdf"
+        statusIs 200
+        mrequest <- liftIO $ decodeFileStrict (reader ++ ".request")
+        case mrequest of
+          Just (Object o) -> do
+            assertEq "its type" (KM.lookup "media_type" o) (Just (String "application/pdf"))
+            assertEq "its bytes" (KM.lookup "image" o) (Just (String (TE.decodeUtf8 (B64.encode bytes))))
+          _ -> failing "the request is not a JSON object"
+
+      yit "knows a file by its first bytes when its declared type is no help" $ do
+        let unnamed = dir </> "unnamed"
+        readerAnswers 0 "{}"
+        for_ [ ("application/octet-stream", "%PDF-1.4\n", "application/pdf")
+             , ("", "\xFF\xD8\xFF\xE0 and so on", "image/jpeg")
+             , ("text/plain", png, "image/png")
+             , ("application/octet-stream", "RIFF\x10\0\0\0WEBPVP8 ", "image/webp")
+             , ("image/png", "%PDF-1.4\n", "image/png")   -- (a type that is taken is believed)
+             ] $ \(declared, bytes, mediatype) -> do
+          liftIO $ BS.writeFile unnamed bytes
+          postPhoto unnamed declared
+          statusIs 200
+          mrequest <- liftIO $ decodeFileStrict (reader ++ ".request")
+          case mrequest of
+            Just (Object o) -> assertEq ("the type of " ++ show bytes) (KM.lookup "media_type" o) (Just (String mediatype))
+            _ -> failing "the request is not a JSON object"
+
       yit "says so when the reader fails" $ do
         readerAnswers 1 "{}"
         postPhoto photo "image/png"
@@ -2477,8 +2508,11 @@ hledgerWebTest = do
           setUrl ReceiptR
           addFile "photo" photo "image/png"
         errorIs 403 "invalid token"
-        postPhoto photo "text/plain"
-        errorIs 415 "not a JPEG, PNG or WebP image"
+        let text = dir </> "receipt.txt"
+        liftIO $ BS.writeFile text "%PD, RIFF and \xFF\xD8, but none of the kinds read"
+        for_ ["text/plain", "application/octet-stream", ""] $ \declared -> do
+          postPhoto text declared
+          errorIs 415 "not a JPEG, PNG or WebP image, or a PDF"
         get JournalR
         request $ do
           setMethod "POST"

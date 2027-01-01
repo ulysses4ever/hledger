@@ -1785,6 +1785,11 @@ msgstr "Se están leyendo demasiados recibos. Inténtelo de nuevo en un momento.
 msgid "The receipt reader is not working right now."
 msgstr "El lector de recibos no funciona en este momento."
 
+#. hledger-web: a receipt's photo or PDF is too big to send.
+#: hledger-web/Hledger/Web/Widget/AddForm.hs
+msgid "The file is too big (the limit is 2 MB)."
+msgstr "El archivo es demasiado grande (el límite es de 2 MB)."
+
 #. hledger-web: a button by the add form, when a receipt's photo was read quickly: have it read again, by an AI.
 #: hledger-web/templates/add-form.hamlet
 msgid "Try again with AI"

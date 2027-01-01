@@ -7,6 +7,8 @@ module Hledger.Web.Handler.ReceiptR
 
 import Control.Exception (bracket)
 import Data.Aeson (decode, encode)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as BL
 import Data.IORef (IORef, atomicModifyIORef')
 import Data.Text qualified as T
@@ -17,7 +19,7 @@ import Hledger.Web.Import
 import Hledger.Web.Receipt (checkReading, receiptContext, receiptRequest, runReceiptReader)
 import Hledger.Web.WebOptions (receiptReaderOn)
 
--- | Read a receipt's photo, posted as the file "photo", with the
+-- | Read a receipt's photo (or PDF), posted as the file "photo", with the
 -- --receipt-reader command, and answer what the add form can use of it, as
 -- JSON; or an error status, with a JSON object saying why. Nothing is saved.
 -- With a "thorough" field the reader is asked to be that.
@@ -30,10 +32,12 @@ postReceiptR = do
   validtoken <- hasValidCsrfParamNamed defaultCsrfParamName
   unless validtoken $ refuse status403 "invalid token"
   photo <- maybe (refuse status400 "no photo") return =<< lookupFile "photo"
-  let mediatype = T.toLower $ T.strip $ T.takeWhile (/= ';') $ fileContentType photo
-  unless (mediatype `elem` ["image/jpeg", "image/png", "image/webp"]) $
-    refuse status415 "not a JPEG, PNG or WebP image"
   image <- fileSourceByteString photo
+  let declared = T.toLower $ T.strip $ T.takeWhile (/= ';') $ fileContentType photo
+  mediatype <- maybe (refuse status415 "not a JPEG, PNG or WebP image, or a PDF") return $
+    if declared `elem` ["image/jpeg", "image/png", "image/webp", "application/pdf"]
+      then Just declared
+      else sniffMediaType image
   thorough <- maybe False (not . T.null) <$> lookupPostParam "thorough"
   busy <- appReceiptBusy <$> getYesod
   let context = receiptContext j today
@@ -51,6 +55,16 @@ postReceiptR = do
     unreadable err = do
       liftIO $ hPutStrLn stderr $ "hledger-web: the receipt reader failed: " ++ err
       refuse status502 "unreadable"
+
+-- | The type of a file by its first bytes, if it is one the reader is sent.
+-- Some phones' file pickers give a file no type, or a general one.
+sniffMediaType :: ByteString -> Maybe Text
+sniffMediaType bytes
+  | "%PDF-" `BS.isPrefixOf` bytes = Just "application/pdf"
+  | "\xFF\xD8\xFF" `BS.isPrefixOf` bytes = Just "image/jpeg"
+  | "\x89PNG\r\n\x1A\n" `BS.isPrefixOf` bytes = Just "image/png"
+  | "RIFF" `BS.isPrefixOf` bytes, "WEBP" `BS.isPrefixOf` BS.drop 8 bytes = Just "image/webp"
+  | otherwise = Nothing
 
 -- | How long the reader may take.
 readerSeconds :: Int

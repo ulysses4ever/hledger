@@ -887,7 +887,7 @@ function calcInit() {
 // FILLING THE ADD FORM FROM A RECEIPT
 //
 // With --receipt-reader, a camera button beside the add form's heading
-// takes or picks a photo of a receipt, which the server has read (see
+// takes or picks a photo (or a PDF) of a receipt, which the server has read (see
 // ReceiptR), and what was read fills the form, tinted until it is touched.
 // What the person has typed or picked since the form opened is never
 // changed; what the form opened with gives way to the receipt. When the
@@ -1022,7 +1022,7 @@ function receiptRead(coming, thorough) {
     if (scan !== receiptScans) { return; }
     receiptBusy(false);
     // the photo's fault, or the server's
-    var why = { 400: 'failed', 415: 'failed', 503: 'busy' }[failure.status] || 'down';
+    var why = { 400: 'failed', 413: 'toobig', 415: 'failed', 503: 'busy' }[failure.status] || 'down';
     receiptMessage(button.dataset[why]);
   });
 }
@@ -1064,11 +1064,13 @@ function receiptSend(image, thorough) {
 }
 
 // The photo as a JPEG of at most 1600 pixels on its long side, which is
-// enough to read it by; or as it is, if this browser cannot decode it. The
-// server takes 2 MB at most, so a larger one fails here, as an image the
-// server does not take does there.
+// enough to read it by; or as it is, if it is a PDF, or this browser cannot
+// decode it. The server takes 2 MB at most, so a file that is still larger
+// fails here, with the status the server would answer (content too large).
 function receiptShrink(photo) {
   var limit = 1900000;
+  var fitting = function(image) { return image.size < limit ? image : Promise.reject({ status: 413 }); };
+  if (photo.type === 'application/pdf') { return Promise.resolve(photo).then(fitting); }
   return new Promise(function(resolve) { resolve(createImageBitmap(photo)); }).then(function(bitmap) {
     var canvas = document.createElement('canvas');
     try {
@@ -1084,10 +1086,7 @@ function receiptShrink(photo) {
       bitmap.close();
     }
     return new Promise(function(resolve) { canvas.toBlob(resolve, 'image/jpeg', 0.85); });
-  }).catch(function() { return null; }).then(function(jpeg) {
-    var image = jpeg || photo;
-    return image.size < limit ? image : Promise.reject({ status: 415 });
-  });
+  }).catch(function() { return null; }).then(function(jpeg) { return fitting(jpeg || photo); });
 }
 
 // Fill the form with a reading, whose fields the server has checked: each
